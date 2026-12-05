@@ -1,0 +1,86 @@
+# ShortMaker
+
+カットごとに **素材・テロップ・テロップの出方・BGM・効果音・ナレーション** を決めて「生成」を押すと、
+縦型（1080×1920）のショート動画を作るデスクトップアプリです。自分用。
+
+1. カット — カット数を決めて、カットごとに動画か写真を選ぶ
+2. テロップ文言 — カットごとに文字を入れる
+3. テロップの出方 — 10 種類から選ぶ。合うものがなければ文章で指示すると Claude が作る
+4. BGM — 素材フォルダの `bgm/` に入れた曲から選ぶ
+5. 効果音 — カットごとに、`se/` に入れた音から選ぶ
+6. ナレーション — VOICEVOX の声を選び、カットごとに読み上げる文を入れる
+7. 生成
+8. レビューと修正 — 直したいところを文章で書くと、Claude が設定を書き換えて作り直す
+
+動画の処理はすべて Mac の中で行います。Claude に送るのは文字（テロップ文言や設定、指示）だけで、動画は送りません。
+
+## Mac mini での準備（最初の 1 回）
+
+ターミナルで順に実行します。
+
+```sh
+# 1. Homebrew が無ければ https://brew.sh の手順で入れる。Node.js（v20 以上）を入れる
+brew install node
+node -v
+
+# 2. このリポジトリを取ってくる
+mkdir -p ~/Developer && cd ~/Developer
+git clone https://github.com/koshi-sketch/short-maker.git
+cd short-maker
+
+# 3. 部品を入れる（Electron と ffmpeg もここで入る。数分かかる）
+npm install
+
+# 4. Claude を使えるようにする（ブラウザでログイン）
+brew install anthropics/tap/ant
+ant auth login        # または API キーをアプリの「設定」に入れる
+```
+
+ナレーションを使うなら、**VOICEVOX**（無料）を https://voicevox.hiroshiba.jp/ から入れて、起動しておきます。
+
+## 起動
+
+```sh
+cd ~/Developer/short-maker
+npm start
+```
+
+最初の起動で `~/Documents/ShortMaker/` ができます。
+
+| フォルダ | 中身 |
+|---|---|
+| `bgm/` | BGM にする曲（mp3・wav・m4a など）を入れる |
+| `se/` | 効果音を入れる |
+| `output/` | できた動画が保存される |
+
+ファイル名がそのままアプリの一覧に出ます。サブフォルダで分けてもかまいません。
+場所はアプリの「設定」で変えられます。
+
+## 更新するとき
+
+```sh
+cd ~/Developer/short-maker
+git pull
+npm install
+npm start
+```
+
+## メモ
+
+- **テロップの出方**は、プリセットも Claude が作るものも同じ形式の設定（`src/shared/telop.js`）で表しています。Claude の出力は範囲を確かめてから使うので、おかしな値で描画が壊れることはありません。
+- **カットの長さ**は「自動」だと、ナレーションを読み終わる長さ（前に 0.25 秒、後に 0.45 秒の余白）になります。ナレーションが無いカットは文字数から決まります。「秒数を指定」も選べます。
+- 素材の動画がカットより短いときは、最後のコマで止めて長さを合わせます。横向きの動画や写真は、中央を縦長に切り出します。
+- iPhone の HDR 動画は SDR に変換し、HEIC の写真は JPEG に変換してから使います。
+- BGM はナレーション中だけ自動で音量が下がり、最後の 1.5 秒でフェードアウトします。
+- VOICEVOX の声を使った動画を公開するときは、クレジット（例: `VOICEVOX:ずんだもん`）が必要です。レビュー画面に表示されます。キャラクターごとの利用規約も確認してください。
+- 使う Claude のモデルは `claude-opus-5-5` です。
+
+## 開発用のテスト
+
+```sh
+npm run test:render                # 書き出しだけ（音の組み合わせ 5 通り）
+node test/claude-mock.js           # Claude の呼び出し（偽の API サーバーで確認）
+npm i --no-save playwright && npm test   # アプリを起動して 1〜8 を画面から操作（Linux では xvfb-run -a npm test）
+```
+
+VOICEVOX と Claude はテストでは偽のサーバーを使うので、API キーは要りません。

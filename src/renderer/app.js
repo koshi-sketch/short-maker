@@ -1,0 +1,1044 @@
+/* global TelopFX */
+"use strict";
+
+// ── 状態 ──────────────────────────────────────────────
+
+const STEPS = [
+  { key: "cuts", label: "カット" },
+  { key: "telop", label: "テロップ文言" },
+  { key: "style", label: "テロップの出方" },
+  { key: "bgm", label: "BGM" },
+  { key: "se", label: "効果音" },
+  { key: "narration", label: "ナレーション" },
+  { key: "generate", label: "生成" },
+  { key: "review", label: "レビューと修正" },
+];
+
+const state = {
+  step: 0,
+  project: null,
+  settings: null,
+  library: { bgm: [], se: [], dirs: {} },
+  voices: [],
+  voicevox: { ok: false, version: "", error: "" },
+  styleCut: 0, // 3. で選んでいるカット
+  render: null, // 生成中の状態
+  undo: [], // 修正前のプロジェクト
+  mediaInfo: {}, // file -> { duration }
+};
+
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+function newCut() {
+  return {
+    id: uid(),
+    media: null,
+    trimStart: 0,
+    keepAudio: false,
+    audioVolume: 1,
+    durationMode: "auto",
+    duration: 3,
+    telopText: "",
+    telopStyle: "typewriter",
+    narrationText: "",
+    voiceId: null,
+    se: { file: null, offset: 0 },
+  };
+}
+
+function newProject() {
+  return {
+    version: 1,
+    cuts: [],
+    customStyles: [],
+    bgm: { file: null, volume: 0.25 },
+    narration: { voiceId: null, speed: 1, volume: 1 },
+    seVolume: 0.8,
+    lastOutput: null,
+    revisions: [],
+  };
+}
+
+function normalizeProject(p) {
+  const base = newProject();
+  p = Object.assign(base, p || {});
+  p.cuts = (p.cuts || []).map((c) => Object.assign(newCut(), c, { se: Object.assign({ file: null, offset: 0 }, c.se || {}) }));
+  p.bgm = Object.assign({ file: null, volume: 0.25 }, p.bgm || {});
+  p.narration = Object.assign({ voiceId: null, speed: 1, volume: 1 }, p.narration || {});
+  p.customStyles = p.customStyles || [];
+  p.revisions = p.revisions || [];
+  return p;
+}
+
+let saveTimer = null;
+function changed(rerender = false) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => api.project.save(state.project).catch((e) => toast("保存できませんでした: " + e.message, true)), 400);
+  renderSteps();
+  if (rerender) renderPanel();
+}
+
+// ── 小さな道具 ────────────────────────────────────────
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === "value") el.value = v;
+    else if (k === "checked" || k === "disabled" || k === "selected" || k === "muted") el[k] = Boolean(v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+function fileUrl(p) {
+  if (!p) return "";
+  const parts = String(p).split(/[\\/]/).map((s, i) => (i === 0 && /^[A-Za-z]:$/.test(s) ? s : encodeURIComponent(s)));
+  return "file://" + (String(p).startsWith("/") ? "" : "/") + parts.join("/");
+}
+
+function basename(p) {
+  return String(p || "").split(/[\\/]/).pop();
+}
+
+let toastTimer = null;
+function toast(msg, isErr = false) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = "toast" + (isErr ? " err" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), isErr ? 8000 : 3000);
+}
+
+function fmtSec(s) {
+  return (Math.round(s * 10) / 10).toFixed(1) + "秒";
+}
+
+function styleName(id) {
+  if (String(id).startsWith("custom:")) {
+    const c = state.project.customStyles.find((s) => "custom:" + s.id === id);
+    return c ? c.name : "（削除された出方）";
+  }
+  const p = TelopFX.presetById(id);
+  return p ? p.name : "一文字ずつ";
+}
+
+function styleSpec(id) {
+  if (String(id).startsWith("custom:")) {
+    const c = state.project.customStyles.find((s) => "custom:" + s.id === id);
+    if (c) return c.spec;
+  }
+  const p = TelopFX.presetById(id) || TelopFX.PRESETS[0];
+  return p.spec;
+}
+
+function voiceName(id) {
+  const v = state.voices.find((x) => x.id === Number(id));
+  return v ? v.name : id == null ? "未選択" : `ID ${id}`;
+}
+
+// 音のプレビュー（同時に 1 つだけ鳴らす）
+const player = new Audio();
+let playingKey = null;
+function playToggle(key, src, btn) {
+  if (playingKey === key && !player.paused) {
+    player.pause();
+    playingKey = null;
+    renderPlayButtons();
+    return;
+  }
+  player.src = src;
+  player.currentTime = 0;
+  player.play().catch((e) => toast("再生できません: " + e.message, true));
+  playingKey = key;
+  renderPlayButtons();
+}
+player.addEventListener("ended", () => {
+  playingKey = null;
+  renderPlayButtons();
+});
+function playButton(key, getSrc) {
+  const b = h("button", { class: "small icon", "data-play": key, title: "試聴" }, "▶");
+  b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try {
+      const src = await getSrc();
+      playToggle(key, src, b);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+  return b;
+}
+function renderPlayButtons() {
+  document.querySelectorAll("[data-play]").forEach((b) => {
+    b.textContent = b.dataset.play === playingKey && !player.paused ? "■" : "▶";
+  });
+}
+
+// 素材のサムネイル
+function thumb(media, cls = "thumb", trimStart = 0) {
+  const box = h("div", { class: cls });
+  if (!media) {
+    box.append("素材なし");
+    return box;
+  }
+  if (media.type === "image") box.append(h("img", { src: fileUrl(media.file), alt: "" }));
+  else {
+    const v = h("video", { src: fileUrl(media.file) + "#t=" + (Number(trimStart) + 0.3), muted: true, preload: "metadata", playsinline: true });
+    box.append(v);
+  }
+  return box;
+}
+
+async function mediaDuration(file) {
+  if (state.mediaInfo[file]) return state.mediaInfo[file].duration;
+  try {
+    const info = await api.media.probe(file);
+    state.mediaInfo[file] = info;
+    return info.duration;
+  } catch {
+    return 0;
+  }
+}
+
+// ── 左の手順一覧 ──────────────────────────────────────
+
+function stepStatus(key) {
+  const p = state.project;
+  const n = p.cuts.length;
+  switch (key) {
+    case "cuts": {
+      if (!n) return { text: "カット数を入れる", warn: true };
+      const missing = p.cuts.filter((c) => !c.media).length;
+      return missing ? { text: `${n}カット・素材なし ${missing}`, warn: true } : { text: `${n}カット`, done: true };
+    }
+    case "telop": {
+      const k = p.cuts.filter((c) => c.telopText.trim()).length;
+      return { text: n ? `${k}/${n} 入力済み` : "", done: n && k === n };
+    }
+    case "style":
+      return { text: n ? `${new Set(p.cuts.map((c) => c.telopStyle)).size}種類` : "", done: n > 0 };
+    case "bgm": {
+      const b = state.library.bgm.find((x) => x.file === p.bgm.file);
+      return { text: p.bgm.file ? (b ? b.name : basename(p.bgm.file)) : "なし", done: Boolean(p.bgm.file) };
+    }
+    case "se": {
+      const k = p.cuts.filter((c) => c.se.file).length;
+      return { text: n ? `${k}/${n} カット` : "", done: n && k > 0 };
+    }
+    case "narration": {
+      const k = p.cuts.filter((c) => c.narrationText.trim()).length;
+      const warn = k > 0 && p.narration.voiceId == null;
+      return { text: warn ? "声を選んでください" : n ? `${k}/${n} カット` : "", warn, done: k > 0 && !warn };
+    }
+    case "generate":
+      return { text: state.render && state.render.running ? "生成中…" : p.lastOutput ? "生成済み" : "", done: Boolean(p.lastOutput) };
+    case "review":
+      return { text: p.revisions.length ? `修正 ${p.revisions.length}回` : "" };
+  }
+  return { text: "" };
+}
+
+function renderSteps() {
+  const nav = document.getElementById("steps");
+  nav.replaceChildren(
+    ...STEPS.map((s, i) => {
+      const st = stepStatus(s.key);
+      return h(
+        "div",
+        { class: `step${i === state.step ? " active" : ""}${st.done ? " done" : ""}`, onclick: () => go(i) },
+        h("div", { class: "num" }, st.done && i !== state.step ? "✓" : i + 1),
+        h("div", {}, h("div", { class: "label" }, s.label), h("div", { class: "status" + (st.warn ? " warn" : "") }, st.text)),
+      );
+    }),
+  );
+  document.getElementById("btn-prev").disabled = state.step === 0;
+  const next = document.getElementById("btn-next");
+  next.disabled = state.step === STEPS.length - 1;
+  next.textContent = state.step === 5 ? "生成へ →" : "次へ →";
+}
+
+function go(i) {
+  state.step = Math.max(0, Math.min(STEPS.length - 1, i));
+  stopPreviews();
+  renderSteps();
+  renderPanel();
+  document.getElementById("panel").scrollTop = 0;
+}
+
+// ── 各ステップ ────────────────────────────────────────
+
+function renderPanel() {
+  const panel = document.getElementById("panel");
+  stopPreviews();
+  const key = STEPS[state.step].key;
+  const view = { cuts: viewCuts, telop: viewTelop, style: viewStyle, bgm: viewBgm, se: viewSe, narration: viewNarration, generate: viewGenerate, review: viewReview }[key];
+  panel.replaceChildren(view());
+  renderPlayButtons();
+}
+
+function needCuts() {
+  return h("div", { class: "hint" }, "先に「1. カット」でカット数を決めてください。");
+}
+
+// 1. カット
+function viewCuts() {
+  const p = state.project;
+  const countInput = h("input", { type: "number", min: 1, max: 40, value: p.cuts.length || 5, id: "cut-count" });
+  const apply = () => {
+    const n = Math.max(1, Math.min(40, parseInt(countInput.value, 10) || 1));
+    const removing = p.cuts.slice(n).filter((c) => c.media || c.telopText || c.narrationText);
+    if (removing.length && !confirm(`${n + 1}カット目以降の ${p.cuts.length - n} カットを削除します。よろしいですか？`)) return;
+    while (p.cuts.length < n) p.cuts.push(newCut());
+    p.cuts.length = n;
+    changed(true);
+  };
+  const pickMany = async () => {
+    const files = await api.media.pick({ multi: true });
+    if (!files.length) return;
+    let i = p.cuts.findIndex((c) => !c.media);
+    if (i < 0) i = p.cuts.length;
+    for (const f of files) {
+      if (i >= p.cuts.length) p.cuts.push(newCut());
+      p.cuts[i].media = f;
+      i++;
+    }
+    changed(true);
+  };
+
+  return h(
+    "div",
+    {},
+    h("h2", {}, "1. カット"),
+    h("p", { class: "lead" }, "カットの数を決めて、カットごとに使う動画か写真を選びます。動画は横向きでも、中央を縦長に切り出して使います。"),
+    h(
+      "div",
+      { class: "box row" },
+      h("label", { for: "cut-count" }, "カット数"),
+      countInput,
+      h("button", { class: "primary", onclick: apply, id: "btn-cut-count" }, "この数にする"),
+      h("div", { class: "spacer" }),
+      h("button", { onclick: pickMany, disabled: !p.cuts.length }, "素材をまとめて選ぶ…"),
+    ),
+    p.cuts.length ? h("p", { class: "muted small" }, "「まとめて選ぶ」と、素材のないカットに選んだ順で入ります。") : null,
+    p.cuts.map((c, i) => cutRow(c, i)),
+  );
+}
+
+function cutRow(c, i) {
+  const p = state.project;
+  const pick = async () => {
+    const files = await api.media.pick({ multi: false });
+    if (!files.length) return;
+    c.media = files[0];
+    c.trimStart = 0;
+    changed(true);
+  };
+  const durInfo = h("span", { class: "muted small" });
+  if (c.media && c.media.type === "video") mediaDuration(c.media.file).then((d) => (durInfo.textContent = d ? `（全長 ${fmtSec(d)}）` : ""));
+
+  const manual = c.durationMode === "manual";
+  const fields = h(
+    "div",
+    { class: "fields" },
+    h(
+      "div",
+      { class: "row" },
+      h("span", { class: "filename" }, c.media ? c.media.name : "素材が選ばれていません"),
+      h("button", { class: "small", onclick: pick }, c.media ? "変える…" : "素材を選ぶ…"),
+      i > 0 ? h("button", { class: "small ghost", title: "前と入れ替え", onclick: () => { [p.cuts[i - 1], p.cuts[i]] = [p.cuts[i], p.cuts[i - 1]]; changed(true); } }, "↑") : null,
+      i < p.cuts.length - 1 ? h("button", { class: "small ghost", title: "後と入れ替え", onclick: () => { [p.cuts[i + 1], p.cuts[i]] = [p.cuts[i], p.cuts[i + 1]]; changed(true); } }, "↓") : null,
+    ),
+    c.media && c.media.type === "video"
+      ? h(
+          "div",
+          { class: "row" },
+          h("label", {}, "使い始める位置"),
+          h("input", { type: "number", min: 0, step: 0.1, value: c.trimStart, onchange: (e) => { c.trimStart = Math.max(0, parseFloat(e.target.value) || 0); changed(true); } }),
+          h("span", { class: "muted" }, "秒"),
+          durInfo,
+          h("label", { class: "row", style: { gap: "5px", marginLeft: "12px" } },
+            h("input", { type: "checkbox", checked: c.keepAudio, onchange: (e) => { c.keepAudio = e.target.checked; changed(true); } }),
+            "動画の元の音を使う"),
+          c.keepAudio
+            ? h("input", { type: "range", min: 0, max: 150, value: Math.round(c.audioVolume * 100), title: "元の音の音量", oninput: (e) => { c.audioVolume = e.target.value / 100; changed(); } })
+            : null,
+        )
+      : null,
+    h(
+      "div",
+      { class: "row" },
+      h("label", {}, "長さ"),
+      h(
+        "select",
+        { onchange: (e) => { c.durationMode = e.target.value; changed(true); } },
+        h("option", { value: "auto", selected: !manual }, "自動（ナレーションに合わせる）"),
+        h("option", { value: "manual", selected: manual }, "秒数を指定"),
+      ),
+      manual ? [h("input", { type: "number", min: 0.5, step: 0.1, value: c.duration, onchange: (e) => { c.duration = Math.max(0.5, parseFloat(e.target.value) || 3); changed(); } }), h("span", { class: "muted" }, "秒")] : null,
+    ),
+  );
+  return h("div", { class: "cut" }, h("div", { class: "no" }, i + 1, h("small", {}, "カット")), thumb(c.media, "thumb", c.trimStart), fields);
+}
+
+// 2. テロップ文言
+function viewTelop() {
+  const p = state.project;
+  return h(
+    "div",
+    {},
+    h("h2", {}, "2. テロップ文言"),
+    h("p", { class: "lead" }, "カットごとに、画面に出す文字を入れます。改行するとテロップも改行します。空にするとそのカットはテロップなしです。"),
+    p.cuts.length ? null : needCuts(),
+    p.cuts.map((c, i) =>
+      h(
+        "div",
+        { class: "cut" },
+        h("div", { class: "no" }, i + 1),
+        thumb(c.media, "thumb", c.trimStart),
+        h("div", { class: "fields" },
+          h("textarea", { rows: 3, placeholder: `${i + 1}カット目のテロップ`, value: c.telopText, "data-cut": i, oninput: (e) => { c.telopText = e.target.value; changed(); } }),
+          h("div", { class: "muted small" }, `出方: ${styleName(c.telopStyle)}`)),
+      ),
+    ),
+  );
+}
+
+// 3. テロップの出方
+const previews = [];
+let previewRaf = null;
+function stopPreviews() {
+  previews.length = 0;
+  if (previewRaf) cancelAnimationFrame(previewRaf);
+  previewRaf = null;
+}
+function addPreview(canvas, getText, getSpec) {
+  previews.push({ canvas, getText, getSpec, t0: performance.now() });
+  if (!previewRaf) previewRaf = requestAnimationFrame(tickPreviews);
+}
+function tickPreviews(now) {
+  for (const pv of previews) {
+    const c = pv.canvas;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    const text = pv.getText() || "テロップ";
+    const spec = TelopFX.prepared(pv.getSpec());
+    const len = TelopFX.previewLength(spec, text);
+    const t = ((now - pv.t0) / 1000) % (len + 0.5);
+    TelopFX.drawFrame(ctx, c.width, c.height, text, spec, Math.min(t, len), len);
+  }
+  previewRaf = previews.length ? requestAnimationFrame(tickPreviews) : null;
+}
+
+function viewStyle() {
+  const p = state.project;
+  if (!p.cuts.length) return h("div", {}, h("h2", {}, "3. テロップの出方"), needCuts());
+  state.styleCut = Math.min(state.styleCut, p.cuts.length - 1);
+  const cut = p.cuts[state.styleCut];
+  const text = () => cut.telopText.trim() || "テロップ";
+
+  const list = h(
+    "div",
+    { class: "cutlist" },
+    p.cuts.map((c, i) =>
+      h(
+        "div",
+        { class: "item" + (i === state.styleCut ? " active" : ""), onclick: () => { state.styleCut = i; renderPanel(); } },
+        h("div", { class: "t" }, `${i + 1}. ${c.telopText.trim().split("\n")[0] || "（テロップなし）"}`),
+        h("div", { class: "s" }, styleName(c.telopStyle)),
+      ),
+    ),
+  );
+
+  // 大きいプレビュー（素材の上にテロップ）
+  const big = h("canvas", { width: 540, height: 960 });
+  const stage = h("div", { class: "preview" });
+  if (cut.media) {
+    if (cut.media.type === "image") stage.append(h("img", { src: fileUrl(cut.media.file) }));
+    else {
+      const v = h("video", { src: fileUrl(cut.media.file) + "#t=" + cut.trimStart, muted: true, loop: true, autoplay: true, playsinline: true });
+      stage.append(v);
+    }
+  } else stage.append(h("div", { class: "empty" }, "素材なし"));
+  stage.append(big);
+  addPreview(big, text, () => styleSpec(cut.telopStyle));
+
+  const choose = (id) => {
+    cut.telopStyle = id;
+    changed(true);
+  };
+  const card = (id, name, custom, onDelete) => {
+    const cv = h("canvas", { width: 216, height: 384 });
+    addPreview(cv, text, () => styleSpec(id));
+    return h(
+      "div",
+      { class: `card${cut.telopStyle === id ? " active" : ""}${custom ? " custom" : ""}`, onclick: () => choose(id), title: name, "data-style": id },
+      cv,
+      h("div", { class: "name" }, name),
+      onDelete ? h("button", { class: "del", title: "この出方を削除", onclick: (e) => { e.stopPropagation(); onDelete(); } }, "✕") : null,
+    );
+  };
+
+  const instr = h("textarea", { rows: 2, placeholder: "例：文字が上から一文字ずつ落ちてきて、ぽよんと弾む。黄色い文字。", id: "style-instruction" });
+  const makeBtn = h("button", { class: "primary", id: "btn-make-style" }, "Claude で作る");
+  makeBtn.addEventListener("click", async () => {
+    const instruction = instr.value.trim();
+    if (!instruction) return toast("どんな出方にしたいかを書いてください");
+    makeBtn.disabled = true;
+    makeBtn.replaceChildren(h("span", { class: "spin" }), " 作成中…");
+    try {
+      const r = await api.claude.style({ instruction, sampleText: text() });
+      const id = uid();
+      p.customStyles.push({ id, name: r.name, instruction, spec: r.spec });
+      cut.telopStyle = "custom:" + id;
+      changed(true);
+      toast(`「${r.name}」を作りました`);
+    } catch (e) {
+      toast(e.message, true);
+      makeBtn.disabled = false;
+      makeBtn.textContent = "Claude で作る";
+    }
+  });
+
+  return h(
+    "div",
+    {},
+    h("h2", {}, "3. テロップの出方"),
+    h("p", { class: "lead" }, "左でカットを選んで、出方をクリックします。プレビューはそのカットのテロップ文言で動きます。"),
+    h(
+      "div",
+      { class: "style-layout" },
+      list,
+      h(
+        "div",
+        {},
+        h(
+          "div",
+          { class: "stage" },
+          stage,
+          h(
+            "div",
+            { class: "grid" },
+            TelopFX.PRESETS.map((pr) => card(pr.id, pr.name, false)),
+            p.customStyles.map((cs) =>
+              card("custom:" + cs.id, cs.name, true, () => {
+                if (!confirm(`「${cs.name}」を削除しますか？使っているカットは「一文字ずつ」に戻ります。`)) return;
+                p.customStyles = p.customStyles.filter((x) => x !== cs);
+                p.cuts.forEach((c) => { if (c.telopStyle === "custom:" + cs.id) c.telopStyle = "typewriter"; });
+                changed(true);
+              }),
+            ),
+          ),
+        ),
+        h(
+          "div",
+          { class: "row", style: { marginTop: "12px" } },
+          h("button", { onclick: () => { p.cuts.forEach((c) => (c.telopStyle = cut.telopStyle)); changed(true); toast("全カットを同じ出方にしました"); } }, `「${styleName(cut.telopStyle)}」を全カットに使う`),
+        ),
+        h("h3", {}, "合うものがないとき：文章で指示する"),
+        h("div", { class: "box" }, instr, h("div", { class: "row", style: { marginTop: "8px" } }, makeBtn, h("span", { class: "muted small" }, "作った出方は一覧の最後に追加され、ほかのカットでも使えます。"))),
+      ),
+    ),
+  );
+}
+
+// 4. BGM
+function libraryButtons(which) {
+  return h(
+    "div",
+    { class: "row" },
+    h("button", { class: "small", onclick: () => api.library.open(which) }, "フォルダを開く"),
+    h("button", { class: "small", onclick: async () => { await loadLibrary(); renderPanel(); toast("一覧を更新しました"); } }, "一覧を更新"),
+    h("span", { class: "muted small" }, state.library.dirs[which] || ""),
+  );
+}
+
+function viewBgm() {
+  const p = state.project;
+  const items = state.library.bgm;
+  const row = (file, name) =>
+    h(
+      "div",
+      { class: "item" + (p.bgm.file === file ? " active" : ""), onclick: () => { p.bgm.file = file; changed(true); } },
+      h("input", { type: "radio", name: "bgm", checked: p.bgm.file === file }),
+      h("div", { class: "grow" }, name),
+      file ? playButton("bgm:" + file, async () => fileUrl(file)) : null,
+    );
+  return h(
+    "div",
+    {},
+    h("h2", {}, "4. BGM"),
+    h("p", { class: "lead" }, "動画全体に流す曲を選びます。曲が動画より短いと繰り返し、最後は自動でフェードアウトします。ナレーション中は自動で音量が下がります。"),
+    libraryButtons("bgm"),
+    items.length ? null : h("div", { class: "hint", style: { marginTop: "12px" } }, "BGM がまだありません。「フォルダを開く」で開いたフォルダに、曲のファイル（mp3・wav・m4a など）を入れて「一覧を更新」を押してください。"),
+    h("div", { class: "row", style: { margin: "14px 0" } },
+      h("label", {}, "BGM の音量"),
+      h("input", { type: "range", min: 0, max: 100, value: Math.round(p.bgm.volume * 100), oninput: (e) => { p.bgm.volume = e.target.value / 100; e.target.nextSibling.textContent = e.target.value + "%"; changed(); } }),
+      h("span", {}, Math.round(p.bgm.volume * 100) + "%")),
+    h("div", { class: "list" }, row(null, "なし"), items.map((b) => row(b.file, b.name))),
+  );
+}
+
+// 5. 効果音
+function viewSe() {
+  const p = state.project;
+  const items = state.library.se;
+  return h(
+    "div",
+    {},
+    h("h2", {}, "5. 効果音"),
+    h("p", { class: "lead" }, "カットごとに効果音を選びます。「鳴らす時間」はカットの頭からの秒数です（0 ならカットの切り替わりで鳴ります）。"),
+    libraryButtons("se"),
+    items.length ? null : h("div", { class: "hint", style: { marginTop: "12px" } }, "効果音がまだありません。「フォルダを開く」で開いたフォルダに音のファイルを入れて「一覧を更新」を押してください。"),
+    h("div", { class: "row", style: { margin: "14px 0" } },
+      h("label", {}, "効果音の音量"),
+      h("input", { type: "range", min: 0, max: 150, value: Math.round(p.seVolume * 100), oninput: (e) => { p.seVolume = e.target.value / 100; e.target.nextSibling.textContent = e.target.value + "%"; changed(); } }),
+      h("span", {}, Math.round(p.seVolume * 100) + "%")),
+    p.cuts.length ? null : needCuts(),
+    p.cuts.map((c, i) =>
+      h(
+        "div",
+        { class: "cut" },
+        h("div", { class: "no" }, i + 1),
+        thumb(c.media, "thumb", c.trimStart),
+        h(
+          "div",
+          { class: "fields" },
+          h("div", { class: "muted" }, c.telopText.trim().split("\n")[0] || "（テロップなし）"),
+          h(
+            "div",
+            { class: "row" },
+            h(
+              "select",
+              { "data-se": i, onchange: (e) => { c.se.file = e.target.value || null; changed(true); } },
+              h("option", { value: "" }, "なし"),
+              items.map((s) => h("option", { value: s.file, selected: c.se.file === s.file }, s.name)),
+              c.se.file && !items.some((s) => s.file === c.se.file) ? h("option", { value: c.se.file, selected: true }, basename(c.se.file) + "（見つかりません）") : null,
+            ),
+            c.se.file ? playButton("se:" + i, async () => fileUrl(c.se.file)) : null,
+            h("label", { style: { marginLeft: "10px" } }, "鳴らす時間"),
+            h("input", { type: "number", min: 0, step: 0.1, value: c.se.offset, onchange: (e) => { c.se.offset = Math.max(0, parseFloat(e.target.value) || 0); changed(); } }),
+            h("span", { class: "muted" }, "秒"),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+// 6. ナレーション
+function voiceSelect(value, onChange, withGlobal) {
+  const groups = new Map();
+  for (const v of state.voices) {
+    if (!groups.has(v.speaker)) groups.set(v.speaker, []);
+    groups.get(v.speaker).push(v);
+  }
+  const sel = h(
+    "select",
+    { onchange: (e) => onChange(e.target.value === "" ? null : Number(e.target.value)) },
+    withGlobal ? h("option", { value: "" }, "全体と同じ声") : h("option", { value: "" }, "声を選ぶ…"),
+    [...groups.entries()].map(([speaker, vs]) => h("optgroup", { label: speaker }, vs.map((v) => h("option", { value: v.id, selected: Number(value) === v.id }, v.name)))),
+    value != null && !state.voices.some((v) => v.id === Number(value)) ? h("option", { value, selected: true }, `ID ${value}`) : null,
+  );
+  return sel;
+}
+
+function previewVoice(text, speaker) {
+  return async () => {
+    if (speaker == null) throw new Error("声を選んでください");
+    const b64 = await api.voices.preview({ text: text || "こんにちは。この声で読み上げます。", speaker, speed: state.project.narration.speed });
+    const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  };
+}
+
+function viewNarration() {
+  const p = state.project;
+  const vv = state.voicevox;
+  const status = vv.ok
+    ? h("span", { class: "ok-text" }, `● VOICEVOX に接続中（${vv.version}・声 ${state.voices.length} 種類）`)
+    : h("span", { class: "err-text" }, "● VOICEVOX につながっていません");
+  return h(
+    "div",
+    {},
+    h("h2", {}, "6. ナレーション"),
+    h("p", { class: "lead" }, "読み上げる声を選び、カットごとに読み上げる文を入れます。文が空のカットはナレーションなしです。カットの長さが「自動」なら、読み終わる長さに合わせます。"),
+    h(
+      "div",
+      { class: "box" },
+      h("div", { class: "row" }, status, h("button", { class: "small", onclick: async () => { await loadVoices(); renderPanel(); } }, "再接続")),
+      vv.ok
+        ? null
+        : h("p", { class: "muted small", style: { marginBottom: 0 } }, "VOICEVOX（無料）をインストールして起動しておくと使えます。", h("a", { href: "https://voicevox.hiroshiba.jp/", target: "_blank" }, "VOICEVOX のサイト"), vv.error ? `（${vv.error}）` : ""),
+      h(
+        "div",
+        { class: "row", style: { marginTop: "12px" } },
+        h("label", {}, "声"),
+        voiceSelect(p.narration.voiceId, (v) => { p.narration.voiceId = v; changed(true); }, false),
+        playButton("voice:global", previewVoice(null, p.narration.voiceId)),
+        h("label", { style: { marginLeft: "14px" } }, "速さ"),
+        h("input", { type: "range", min: 50, max: 200, value: Math.round(p.narration.speed * 100), oninput: (e) => { p.narration.speed = e.target.value / 100; e.target.nextSibling.textContent = (e.target.value / 100).toFixed(2) + "倍"; changed(); } }),
+        h("span", {}, p.narration.speed.toFixed(2) + "倍"),
+      ),
+    ),
+    p.cuts.length
+      ? h("div", { class: "row", style: { margin: "14px 0" } },
+          h("button", { class: "small", onclick: () => { p.cuts.forEach((c) => { if (!c.narrationText.trim()) c.narrationText = c.telopText.replace(/\n/g, ""); }); changed(true); } }, "空のカットにテロップ文をコピー"))
+      : needCuts(),
+    p.cuts.map((c, i) =>
+      h(
+        "div",
+        { class: "cut" },
+        h("div", { class: "no" }, i + 1),
+        thumb(c.media, "thumb", c.trimStart),
+        h(
+          "div",
+          { class: "fields" },
+          h("div", { class: "muted small" }, "テロップ: ", c.telopText.trim().replace(/\n/g, " ") || "（なし）"),
+          h("textarea", { rows: 2, placeholder: "読み上げる文（空ならナレーションなし）", value: c.narrationText, "data-narration": i, oninput: (e) => { c.narrationText = e.target.value; changed(); } }),
+          h(
+            "div",
+            { class: "row" },
+            h("button", { class: "small", onclick: () => { c.narrationText = c.telopText.replace(/\n/g, ""); changed(true); } }, "テロップ文をコピー"),
+            h("label", { style: { marginLeft: "8px" } }, "このカットの声"),
+            voiceSelect(c.voiceId, (v) => { c.voiceId = v; changed(true); }, true),
+            playButton("voice:" + i, () => previewVoice(c.narrationText.trim(), c.voiceId ?? p.narration.voiceId)()),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+// 7. 生成
+function problems() {
+  const p = state.project;
+  const out = [];
+  if (!p.cuts.length) out.push("カットがありません（1. カット）");
+  p.cuts.forEach((c, i) => {
+    if (!c.media) out.push(`${i + 1}カット目の素材が選ばれていません（1. カット）`);
+    if (c.narrationText.trim() && (c.voiceId ?? p.narration.voiceId) == null) out.push(`${i + 1}カット目のナレーションの声が選ばれていません（6. ナレーション）`);
+  });
+  if (p.cuts.some((c) => c.narrationText.trim()) && !state.voicevox.ok) out.push("ナレーションがありますが、VOICEVOX につながっていません（6. ナレーション）");
+  return out;
+}
+
+function viewGenerate() {
+  const p = state.project;
+  const r = state.render;
+  const probs = problems();
+  const running = r && r.running;
+  const btn = h("button", { class: "primary big", id: "btn-generate", disabled: running || probs.length > 0, onclick: () => generate() }, running ? "生成中…" : "動画を生成する");
+  return h(
+    "div",
+    {},
+    h("h2", {}, "7. 生成"),
+    h("p", { class: "lead" }, "ここまでの設定で動画を作ります。できた動画は素材フォルダの output に保存され、次の「レビューと修正」で確認できます。"),
+    h(
+      "div",
+      { class: "box" },
+      h("div", {}, `カット ${p.cuts.length}・BGM ${p.bgm.file ? basename(p.bgm.file) : "なし"}・効果音 ${p.cuts.filter((c) => c.se.file).length}カット・ナレーション ${p.cuts.filter((c) => c.narrationText.trim()).length}カット`),
+      probs.length ? h("ul", { class: "warn-text" }, probs.map((x) => h("li", {}, x))) : null,
+    ),
+    h("div", { class: "row", style: { margin: "18px 0" } }, btn, running ? h("button", { onclick: cancelGenerate }, "中止") : null),
+    r ? h("div", { class: "box", id: "gen-status" }, h("div", { id: "gen-phase" }, r.phase || ""), h("div", { class: "progress", style: { marginTop: "8px" } }, h("div", { id: "gen-bar", style: { width: Math.round((r.progress || 0) * 100) + "%" } })), h("div", { class: "log", id: "gen-log" }, (r.log || []).join("\n")), r.error ? h("div", { class: "err-text", style: { marginTop: "8px", whiteSpace: "pre-wrap" } }, r.error) : null) : null,
+  );
+}
+
+function updateGenStatus() {
+  const r = state.render;
+  if (!r) return;
+  const phase = document.getElementById("gen-phase");
+  if (!phase) return;
+  phase.textContent = r.phase || "";
+  document.getElementById("gen-bar").style.width = Math.round((r.progress || 0) * 100) + "%";
+  const log = document.getElementById("gen-log");
+  log.textContent = (r.log || []).join("\n");
+  log.scrollTop = log.scrollHeight;
+}
+
+async function generate() {
+  if (state.render && state.render.running) return;
+  const r = (state.render = { running: true, phase: "準備中…", progress: 0, log: [], job: null, cancelled: false });
+  const log = (m) => {
+    r.log.push(m);
+    updateGenStatus();
+  };
+  renderSteps();
+  if (STEPS[state.step].key === "generate") renderPanel();
+  const t0 = performance.now();
+  try {
+    r.phase = "1/3 準備（素材の確認とナレーションの作成）";
+    updateGenStatus();
+    const job = await api.render.plan(state.project);
+    r.job = job;
+    log(`長さ ${fmtSec(job.total)}・${job.frames} フレーム`);
+    if (r.cancelled) throw new Error("中止しました");
+
+    r.phase = "2/3 テロップを描画中";
+    await renderTelopFrames(job, (k) => {
+      r.progress = (k / job.frames) * 0.4;
+      if (k % 15 === 0) updateGenStatus();
+      return r.cancelled;
+    });
+    if (r.cancelled) throw new Error("中止しました");
+
+    r.phase = "3/3 動画を書き出し中";
+    updateGenStatus();
+    const out = await api.render.compose(job);
+    r.progress = 1;
+    log(`できました（${((performance.now() - t0) / 1000).toFixed(0)}秒）: ${out}`);
+    state.project.lastOutput = out;
+    state.project.lastVoices = [...new Set(job.cuts.filter((c) => c.narration).map((c) => voiceName(state.project.cuts[c.index].voiceId ?? state.project.narration.voiceId).replace(/（.*$/, "")))];
+    r.running = false;
+    r.phase = "完了";
+    changed();
+    go(7);
+    toast("動画ができました");
+  } catch (e) {
+    r.running = false;
+    r.error = e.message;
+    r.phase = "失敗しました";
+    renderSteps();
+    if (STEPS[state.step].key === "generate") renderPanel();
+    else toast("生成に失敗しました: " + e.message, true);
+  }
+}
+
+function cancelGenerate() {
+  const r = state.render;
+  if (!r || !r.running) return;
+  r.cancelled = true;
+  if (r.job) api.render.cancel(r.job.id);
+}
+
+/** ジョブに従ってテロップを 1 フレームずつ PNG にして main に渡す */
+async function renderTelopFrames(job, onFrame) {
+  await document.fonts.ready;
+  const canvas = new OffscreenCanvas(job.width, job.height);
+  const ctx = canvas.getContext("2d");
+  const cuts = job.cuts.map((c) => ({
+    ...c,
+    spec: TelopFX.prepared(c.telop.spec),
+    n: TelopFX.charCount(c.telop.text),
+    from: Math.round(c.start * job.fps),
+    to: Math.round((c.start + c.duration) * job.fps),
+  }));
+  let ci = 0;
+  let prevStaticCut = -1; // 直前のフレームが「止まっている」状態だったカット
+  for (let k = 0; k < job.frames; k++) {
+    while (ci < cuts.length - 1 && k >= cuts[ci].to) ci++;
+    const c = cuts[ci];
+    const t = (k - c.from) / job.fps;
+    const hasText = Boolean(c.telop.text.trim());
+    const isStatic = !hasText || TelopFX.isStatic(c.spec, t, c.duration, c.n);
+    if (isStatic && prevStaticCut === ci && k > 0) {
+      await api.render.link(job.dir, k, k - 1);
+    } else {
+      ctx.clearRect(0, 0, job.width, job.height);
+      if (hasText) TelopFX.drawFrame(ctx, job.width, job.height, c.telop.text, c.spec, t, c.duration);
+      const blob = await canvas.convertToBlob({ type: "image/png" });
+      await api.render.frame(job.dir, k, await blob.arrayBuffer());
+    }
+    prevStaticCut = isStatic ? ci : -1;
+    if (onFrame(k + 1)) return;
+  }
+}
+
+// 8. レビューと修正
+function viewReview() {
+  const p = state.project;
+  if (!p.lastOutput) return h("div", {}, h("h2", {}, "8. レビューと修正"), h("div", { class: "hint" }, "まだ動画がありません。「7. 生成」で作ってください。"));
+  const video = h("video", { src: fileUrl(p.lastOutput) + "?v=" + Date.now(), controls: true, id: "review-video" });
+  const instr = h("textarea", { rows: 4, id: "revise-text", placeholder: "例：2カット目のテロップをもっと派手にして、効果音をなしに。BGM はもう少し小さく。最後のカットを 1 秒長く。" });
+  const btn = h("button", { class: "primary", id: "btn-revise" }, "修正して作り直す");
+  btn.addEventListener("click", async () => {
+    const instruction = instr.value.trim();
+    if (!instruction) return toast("直したいところを書いてください");
+    btn.disabled = true;
+    btn.replaceChildren(h("span", { class: "spin" }), " Claude が修正内容を考えています…");
+    try {
+      const catalog = { bgm: state.library.bgm, se: state.library.se, voices: state.voices.map((v) => ({ id: v.id, name: v.name })) };
+      const r = await api.claude.revise({ project: state.project, instruction, catalog });
+      state.undo.push(JSON.parse(JSON.stringify(state.project)));
+      const next = normalizeProject(r.project);
+      next.revisions = [...state.project.revisions, { instruction, summary: r.summary, at: new Date().toISOString() }];
+      next.lastOutput = state.project.lastOutput;
+      state.project = next;
+      changed();
+      toast("設定を直しました。作り直します");
+      go(6);
+      await generate();
+    } catch (e) {
+      toast(e.message, true);
+      btn.disabled = false;
+      btn.textContent = "修正して作り直す";
+    }
+  });
+  const credit = (p.lastVoices || []).length ? h("div", { class: "box small" }, "動画を公開するときは、説明欄などにクレジットを書いてください: ", h("b", {}, p.lastVoices.map((v) => "VOICEVOX:" + v).join(" / "))) : null;
+
+  return h(
+    "div",
+    {},
+    h("h2", {}, "8. レビューと修正"),
+    h("p", { class: "lead" }, "できた動画を確認して、直したいところがあれば文章で書いてください。Claude が設定を書き換えて作り直します。個別に直したいときは、左の手順に戻って変えてから「7. 生成」でも作り直せます。"),
+    h(
+      "div",
+      { class: "review" },
+      h("div", {}, video, h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "small", onclick: () => api.showItem(p.lastOutput) }, "フォルダで表示"), h("span", { class: "muted small" }, basename(p.lastOutput)))),
+      h(
+        "div",
+        {},
+        h("h3", { style: { marginTop: 0 } }, "修正の指示"),
+        instr,
+        h("div", { class: "row", style: { marginTop: "8px" } }, btn, state.undo.length ? h("button", { onclick: () => { const prev = state.undo.pop(); const out = state.project.lastOutput; state.project = normalizeProject(prev); state.project.lastOutput = out; changed(true); toast("1つ前の設定に戻しました（動画は作り直していません）"); } }, "設定を1つ前に戻す") : null),
+        credit ? h("div", { style: { marginTop: "16px" } }, credit) : null,
+        p.revisions.length ? h("h3", {}, "これまでの修正") : null,
+        h("div", { class: "history" }, [...p.revisions].reverse().map((rv) => h("div", { class: "h" }, h("div", { class: "q" }, rv.instruction), h("div", { class: "a" }, rv.summary)))),
+      ),
+    ),
+  );
+}
+
+// ── 設定 ──────────────────────────────────────────────
+
+function openSettings() {
+  const s = state.settings;
+  const modal = document.getElementById("modal");
+  const key = h("input", { type: "password", placeholder: s.hasApiKey ? "保存済み（変えるときだけ入力）" : "sk-ant-…", id: "set-key" });
+  const vv = h("input", { type: "text", value: s.voicevoxUrl, id: "set-vv" });
+  const lib = h("input", { type: "text", value: s.libraryDir, id: "set-lib" });
+  const ff = h("input", { type: "text", value: s.ffmpegPath, placeholder: "空なら同梱の ffmpeg を使う", id: "set-ff" });
+  const close = () => modal.classList.add("hidden");
+  modal.replaceChildren(
+    h(
+      "div",
+      { class: "dialog" },
+      h("h2", {}, "設定"),
+      h("div", { class: "field" }, h("label", {}, "Claude の API キー"), key,
+        h("div", { class: "muted small", style: { marginTop: "4px" } }, "ターミナルで ant auth login を済ませてあれば、空のままで使えます。キーは Mac のキーチェーンで暗号化して保存します。"),
+        s.hasApiKey ? h("button", { class: "small", style: { marginTop: "6px" }, onclick: async () => { state.settings = await api.settings.set({ apiKey: "" }); toast("API キーを削除しました"); close(); } }, "保存したキーを削除") : null),
+      h("div", { class: "field" }, h("label", {}, "VOICEVOX の URL"), vv),
+      h("div", { class: "field" }, h("label", {}, "素材フォルダ（bgm・se・output が入る）"), h("div", { class: "row" }, lib, h("button", { class: "small", onclick: async () => { const d = await api.library.pickDir(); if (d) lib.value = d; } }, "選ぶ…"))),
+      h("div", { class: "field" }, h("label", {}, "ffmpeg の場所（ふつうは空のまま）"), ff),
+      h(
+        "div",
+        { class: "row" },
+        h("div", { class: "spacer" }),
+        h("button", { onclick: close }, "キャンセル"),
+        h("button", {
+          class: "primary",
+          onclick: async () => {
+            const patch = { voicevoxUrl: vv.value, libraryDir: lib.value, ffmpegPath: ff.value };
+            if (key.value.trim()) patch.apiKey = key.value.trim();
+            try {
+              state.settings = await api.settings.set(patch);
+              close();
+              await Promise.all([loadLibrary(), loadVoices()]);
+              renderSteps();
+              renderPanel();
+              toast("設定を保存しました");
+            } catch (e) {
+              toast(e.message, true);
+            }
+          },
+        }, "保存"),
+      ),
+    ),
+  );
+  modal.classList.remove("hidden");
+}
+
+// ── 読み込み ──────────────────────────────────────────
+
+async function loadLibrary() {
+  try {
+    state.library = await api.library.list();
+  } catch (e) {
+    toast("素材フォルダを読めません: " + e.message, true);
+  }
+}
+
+async function loadVoices() {
+  try {
+    const r = await api.voices.list();
+    state.voices = r.voices;
+    state.voicevox = { ok: true, version: r.version, error: "" };
+    if (state.project.narration.voiceId == null && r.voices.length) {
+      state.project.narration.voiceId = r.voices[0].id;
+      changed();
+    }
+  } catch (e) {
+    state.voices = [];
+    state.voicevox = { ok: false, version: "", error: e.message };
+  }
+}
+
+async function init() {
+  state.settings = await api.settings.get();
+  state.project = normalizeProject(await api.project.load());
+  await Promise.all([loadLibrary(), loadVoices()]);
+
+  document.getElementById("btn-prev").onclick = () => go(state.step - 1);
+  document.getElementById("btn-next").onclick = () => go(state.step + 1);
+  document.getElementById("btn-settings").onclick = openSettings;
+  document.getElementById("btn-new").onclick = () => {
+    if (!confirm("今の内容を消して、新しく作り始めますか？（保存していない内容は消えます）")) return;
+    const voice = state.project.narration.voiceId;
+    state.project = newProject();
+    state.project.narration.voiceId = voice;
+    state.undo = [];
+    state.render = null;
+    changed();
+    go(0);
+  };
+  document.getElementById("btn-save").onclick = async () => {
+    try {
+      const f = await api.project.export(state.project);
+      if (f) toast("保存しました: " + f);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  document.getElementById("btn-open").onclick = async () => {
+    try {
+      const p = await api.project.import();
+      if (!p) return;
+      state.project = normalizeProject(p);
+      state.undo = [];
+      state.render = null;
+      changed();
+      go(0);
+    } catch (e) {
+      toast("開けませんでした: " + e.message, true);
+    }
+  };
+  api.render.onLog((m) => {
+    if (state.render) {
+      state.render.log.push(m);
+      updateGenStatus();
+    }
+  });
+  api.render.onProgress((p) => {
+    if (state.render) {
+      state.render.progress = 0.4 + p * 0.6;
+      updateGenStatus();
+    }
+  });
+  renderSteps();
+  renderPanel();
+}
+
+init().catch((e) => {
+  document.body.textContent = "起動に失敗しました: " + e.message;
+});
