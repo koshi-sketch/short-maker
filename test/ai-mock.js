@@ -1,0 +1,305 @@
+// AI を呼ぶ部分を、偽の API サーバーで確かめる（本物の API キーは使わない）。
+// Claude / ChatGPT / Gemini / OpenAI 互換 のそれぞれで、リクエストの形・うまくいかないときの切り替え・
+// モデルの自動選択・エラーの日本語化・返答の当て方を確認する。
+const http = require("http");
+const assert = require("assert");
+
+const TelopFX = require("../src/shared/telop.js");
+
+const STYLE_REPLY = {
+  name: "回転しながら",
+  spec: { ...TelopFX.PRESETS[3].spec, from: { ...TelopFX.PRESETS[3].spec.from, rotate: 9999 }, style: { ...TelopFX.PRESETS[3].spec.style, color: "red" } },
+};
+const REVISE_REPLY = {
+  summary: "・2カット目のテロップを大きくしました",
+  cuts: [
+    { index: 0, telopText: "ひとつめ", telopStyle: "pop", narrationText: "いち", voiceId: null, se: "ポン", seOffset: 0.3, durationMode: "auto", duration: 3, keepAudio: false, audioVolume: 1, trimStart: 0 },
+    { index: 1, telopText: "ふたつめ!", telopStyle: "new:big", narrationText: "に", voiceId: 3, se: "存在しない音", seOffset: 0, durationMode: "manual", duration: 999, keepAudio: true, audioVolume: 1, trimStart: 2 },
+  ],
+  bgm: null,
+  bgmVolume: 0.2,
+  voiceId: 1,
+  narrationSpeed: 1.2,
+  seVolume: 0.7,
+  newStyles: [{ key: "big", name: "でっかく", spec: { ...TelopFX.PRESETS[1].spec, style: { ...TelopFX.PRESETS[1].spec.style, fontScale: 1.8 } } }],
+};
+
+// どちらを返すかは、送られてきたスキーマの中身で決める
+function replyFor(bodyText) {
+  return /newStyles/.test(bodyText) ? REVISE_REPLY : STYLE_REPLY;
+}
+
+function startMock() {
+  const requests = [];
+  const flags = { geminiRejectSchema: false, openaiRejectSchema: false };
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      const body = raw ? JSON.parse(raw) : null;
+      const u = new URL(req.url, "http://x");
+      requests.push({ method: req.method, path: u.pathname, query: u.searchParams, headers: req.headers, body });
+      const json = (status, obj) => {
+        res.statusCode = status;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(obj));
+      };
+      const auth = req.headers.authorization || "";
+
+      // ── Anthropic ──
+      if (u.pathname === "/v1/messages") {
+        return json(200, {
+          id: "msg_test", type: "message", role: "assistant", model: body.model,
+          content: [{ type: "text", text: JSON.stringify(replyFor(raw)) }],
+          stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 },
+        });
+      }
+      if (u.pathname === "/v1/models") {
+        return json(200, { data: [{ type: "model", id: "claude-opus-5-5", display_name: "Claude Opus 5.5", created_at: "2026-01-01T00:00:00Z" }], has_more: false, first_id: "claude-opus-5-5", last_id: "claude-opus-5-5" });
+      }
+
+      // ── OpenAI ──
+      if (u.pathname.startsWith("/openai/v1/")) {
+        if (auth !== "Bearer sk-openai") return json(401, { error: { message: "Incorrect API key provided", type: "invalid_request_error" } });
+        if (u.pathname === "/openai/v1/models") {
+          return json(200, { object: "list", data: ["gpt-5.5", "gpt-6", "gpt-6-mini", "gpt-6-pro", "gpt-6-2026-03-01", "gpt-6-chat-latest", "o4-mini", "text-embedding-3-large", "dall-e-3"].map((id) => ({ id, object: "model" })) });
+        }
+        if (u.pathname === "/openai/v1/responses") {
+          if (flags.openaiRejectSchema && body.text.format.type === "json_schema") return json(400, { error: { message: "json_schema is not supported with this model" } });
+          return json(200, {
+            id: "resp_test", object: "response", status: "completed", model: body.model,
+            output: [
+              { type: "reasoning", id: "rs_1", summary: [] },
+              { type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(replyFor(raw)), annotations: [] }] },
+            ],
+          });
+        }
+      }
+
+      // ── Gemini ──
+      if (u.pathname.startsWith("/gemini/v1beta/")) {
+        if (req.headers["x-goog-api-key"] !== "gm-key") return json(400, { error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } });
+        if (u.pathname === "/gemini/v1beta/models") {
+          const page1 = ["gemini-3.5-pro", "gemini-3.5-flash", "gemini-3.8-flash-lite", "text-embedding-004"];
+          const page2 = ["gemini-3.8-flash", "gemini-3.8-pro-preview", "gemini-2.0-flash-001", "imagen-4"];
+          const second = u.searchParams.get("pageToken") === "p2";
+          const ids = second ? page2 : page1;
+          return json(200, {
+            models: ids.map((id) => ({ name: "models/" + id, supportedGenerationMethods: /embedding|imagen/.test(id) ? ["embedContent", "predict"] : ["generateContent", "countTokens"] })),
+            ...(second ? {} : { nextPageToken: "p2" }),
+          });
+        }
+        if (/^\/gemini\/v1beta\/models\/[^/]+:generateContent$/.test(u.pathname)) {
+          if (flags.geminiRejectSchema && body.generationConfig.responseJsonSchema) return json(400, { error: { code: 400, message: "Invalid JSON payload received.", status: "INVALID_ARGUMENT" } });
+          return json(200, {
+            candidates: [{ content: { role: "model", parts: [{ text: "考え中…", thought: true }, { text: JSON.stringify(replyFor(raw)) }] }, finishReason: "STOP" }],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 },
+          });
+        }
+      }
+
+      // ── OpenAI 互換（Ollama などを想定。キーなし、構造化出力には対応していない） ──
+      if (u.pathname === "/compat/v1/models") return json(200, { object: "list", data: [{ id: "qwen3:14b" }, { id: "llama4:8b" }] });
+      if (u.pathname === "/compat/v1/chat/completions") {
+        if (body.response_format && body.response_format.type === "json_schema") return json(400, { error: { message: "response_format json_schema not supported" } });
+        return json(200, {
+          id: "chatcmpl-1", object: "chat.completion", model: body.model,
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "はい、こちらです。\n```json\n" + JSON.stringify(replyFor(raw)) + "\n```" } }],
+        });
+      }
+
+      json(404, { error: { message: "not found: " + u.pathname } });
+    });
+  });
+  return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ server, requests, flags, url: `http://127.0.0.1:${server.address().port}` })));
+}
+
+const project = {
+  cuts: [
+    { media: { file: "/a.mp4", type: "video", name: "a.mp4" }, telopText: "1", telopStyle: "fade", narrationText: "", se: { file: null, offset: 0 } },
+    { media: { file: "/b.jpg", type: "image", name: "b.jpg" }, telopText: "2", telopStyle: "fade", narrationText: "", se: { file: "/se/pon.wav", offset: 0 } },
+  ],
+  customStyles: [],
+  bgm: { file: "/bgm/x.mp3", volume: 0.25 },
+  narration: { voiceId: 2, speed: 1 },
+  seVolume: 0.8,
+};
+const catalog = {
+  bgm: [{ name: "x", file: "/bgm/x.mp3" }],
+  se: [{ name: "ポン", file: "/se/pon.wav" }],
+  voices: [{ id: 1, name: "A" }, { id: 2, name: "B" }, { id: 3, name: "C" }],
+};
+
+function checkStyle(s, who) {
+  assert.strictEqual(s.name, "回転しながら", who);
+  assert.strictEqual(s.spec.from.rotate, 720, `${who}: 回転角が丸められる`);
+  assert.strictEqual(s.spec.style.color, "#ffffff", `${who}: 不正な色は標準に戻る`);
+}
+
+function checkRevision(r, who) {
+  const p = r.project;
+  assert.match(r.summary, /大きく/, who);
+  assert.strictEqual(project.cuts[0].telopText, "1", `${who}: 元のプロジェクトは変えない`);
+  assert.strictEqual(p.cuts[0].telopStyle, "pop", who);
+  assert.deepStrictEqual(p.cuts[0].se, { file: "/se/pon.wav", offset: 0.3 }, who);
+  assert.strictEqual(p.cuts[1].se.file, "/se/pon.wav", `${who}: 一覧にない効果音名は無視して今の値のまま`);
+  assert.strictEqual(p.customStyles.length, 1, who);
+  assert.strictEqual(p.cuts[1].telopStyle, "custom:" + p.customStyles[0].id, who);
+  assert.strictEqual(p.cuts[1].duration, 60, `${who}: 長さは上限で丸める`);
+  assert.strictEqual(p.cuts[1].voiceId, 3, who);
+  assert.strictEqual(p.bgm.file, null, who);
+  assert.strictEqual(p.narration.voiceId, 1, who);
+  assert.strictEqual(p.narration.speed, 1.2, who);
+}
+
+async function rejects(promise, re, who) {
+  try {
+    await promise;
+  } catch (e) {
+    assert.match(e.message, re, who);
+    return;
+  }
+  assert.fail(`${who}: エラーになるはず`);
+}
+
+(async () => {
+  const m = await startMock();
+  process.env.ANTHROPIC_BASE_URL = m.url;
+  process.env.ANTHROPIC_API_KEY = "sk-env-dummy"; // キーを保存していないときに SDK が使う資格情報の代わり
+  process.env.SHORTMAKER_OPENAI_BASE = m.url + "/openai/v1";
+  process.env.SHORTMAKER_GEMINI_BASE = m.url + "/gemini/v1beta";
+  const tasks = require("../src/main/ai/tasks.js");
+  const ai = require("../src/main/ai/index.js");
+  const since = () => {
+    const start = m.requests.length;
+    return () => m.requests.slice(start);
+  };
+  try {
+    // ── Claude ──
+    {
+      let reqs = since();
+      checkStyle(await tasks.makeTelopStyle({ provider: "claude", apiKey: "sk-test", model: "claude-opus-5-5" }, { instruction: "くるっと回って出る", sampleText: "テスト" }), "Claude");
+      const r0 = reqs()[0];
+      assert.strictEqual(r0.path, "/v1/messages");
+      assert.strictEqual(r0.body.model, "claude-opus-5-5");
+      assert.strictEqual(r0.body.fallbacks, "default");
+      assert.match(r0.headers["anthropic-beta"], /server-side-fallback-2026-07-01/);
+      assert.strictEqual(r0.body.output_config.format.type, "json_schema");
+      assert.strictEqual(r0.body.output_config.effort, "medium");
+      // 保存した API キーが使われる（この SDK は Authorization: Bearer で送る）
+      assert.ok((r0.headers["x-api-key"] || r0.headers.authorization || "").includes("sk-test"));
+
+      reqs = since();
+      checkRevision(await tasks.revise({ provider: "claude", apiKey: null, model: "" }, { project, instruction: "2カット目を大きく", catalog }), "Claude");
+      const r1 = reqs()[0];
+      assert.strictEqual(r1.body.model, "claude-opus-5-5", "モデルが空なら標準のモデル");
+      // キーを保存していないときは、環境変数（または ant auth login）の資格情報を SDK が使う
+      assert.ok((r1.headers["x-api-key"] || r1.headers.authorization || "").includes("sk-env-dummy"));
+      assert.deepStrictEqual(await ai.listModels({ provider: "claude", apiKey: "sk-test" }), ["claude-opus-5-5"]);
+      console.log("OK: Claude");
+    }
+
+    // ── ChatGPT（OpenAI） ──
+    {
+      let reqs = since();
+      const picked = [];
+      checkStyle(await tasks.makeTelopStyle({ provider: "openai", apiKey: "sk-openai", model: "" }, { instruction: "くるっと", sampleText: "テスト" }, (id) => picked.push(id)), "ChatGPT");
+      assert.deepStrictEqual(picked, ["gpt-6"], "モデルが空なら一覧から mini・pro・日付付きなどを避けて最新を選ぶ");
+      const [list, call] = reqs();
+      assert.strictEqual(list.path, "/openai/v1/models");
+      assert.strictEqual(call.path, "/openai/v1/responses");
+      assert.strictEqual(call.headers.authorization, "Bearer sk-openai");
+      assert.strictEqual(call.body.model, "gpt-6");
+      assert.strictEqual(typeof call.body.instructions, "string");
+      assert.strictEqual(typeof call.body.input, "string");
+      assert.deepStrictEqual(Object.keys(call.body.text.format).sort(), ["name", "schema", "strict", "type"]);
+      assert.strictEqual(call.body.text.format.type, "json_schema");
+      assert.strictEqual(call.body.text.format.name, "telop_style");
+      assert.strictEqual(call.body.text.format.strict, true);
+
+      // 構造化出力に対応していないモデルなら JSON モードで試し直す
+      m.flags.openaiRejectSchema = true;
+      reqs = since();
+      checkRevision(await tasks.revise({ provider: "openai", apiKey: "sk-openai", model: "gpt-5.5" }, { project, instruction: "2カット目を大きく", catalog }), "ChatGPT");
+      const [a, b] = reqs();
+      assert.strictEqual(a.body.text.format.type, "json_schema");
+      assert.strictEqual(b.body.text.format.type, "json_object");
+      assert.match(b.body.instructions, /JSON スキーマ/);
+      m.flags.openaiRejectSchema = false;
+
+      await rejects(tasks.makeTelopStyle({ provider: "openai", apiKey: "sk-wrong", model: "gpt-6" }, { instruction: "x", sampleText: "x" }), /API キーが正しくありません/, "ChatGPT のキー違い");
+      await rejects(tasks.makeTelopStyle({ provider: "openai", apiKey: null, model: "gpt-6" }, { instruction: "x", sampleText: "x" }), /API キーが設定されていません/, "ChatGPT のキーなし");
+      console.log("OK: ChatGPT");
+    }
+
+    // ── Gemini ──
+    {
+      let reqs = since();
+      const picked = [];
+      checkStyle(await tasks.makeTelopStyle({ provider: "gemini", apiKey: "gm-key", model: "" }, { instruction: "くるっと", sampleText: "テスト" }, (id) => picked.push(id)), "Gemini");
+      assert.deepStrictEqual(picked, ["gemini-3.8-flash"], "2 ページ目まで見て、試験版・lite・番号付きを避けた最新の flash");
+      const got = reqs();
+      assert.deepStrictEqual(got.map((r) => r.path), ["/gemini/v1beta/models", "/gemini/v1beta/models", "/gemini/v1beta/models/gemini-3.8-flash:generateContent"]);
+      assert.strictEqual(got[1].query.get("pageToken"), "p2");
+      const call = got[2];
+      assert.strictEqual(call.headers["x-goog-api-key"], "gm-key");
+      assert.ok(!/gm-key/.test(call.path + call.query.toString()), "キーは URL に入れない");
+      assert.strictEqual(call.body.generationConfig.responseMimeType, "application/json");
+      assert.strictEqual(call.body.generationConfig.responseJsonSchema.type, "object");
+      assert.ok(call.body.systemInstruction.parts[0].text.length > 50);
+      assert.strictEqual(call.body.contents[0].role, "user");
+
+      // スキーマを受け付けないときは、JSON 指定だけで試し直す
+      m.flags.geminiRejectSchema = true;
+      reqs = since();
+      checkRevision(await tasks.revise({ provider: "gemini", apiKey: "gm-key", model: "models/gemini-3.5-pro" }, { project, instruction: "2カット目を大きく", catalog }), "Gemini");
+      const [a, b] = reqs();
+      assert.strictEqual(a.path, "/gemini/v1beta/models/gemini-3.5-pro:generateContent", "models/ が付いていても二重にしない");
+      assert.ok(a.body.generationConfig.responseJsonSchema);
+      assert.ok(!b.body.generationConfig.responseJsonSchema);
+      assert.match(b.body.systemInstruction.parts[0].text, /JSON スキーマ/);
+      m.flags.geminiRejectSchema = false;
+
+      const ids = await ai.listModels({ provider: "gemini", apiKey: "gm-key" });
+      assert.ok(ids.includes("gemini-3.5-pro") && !ids.includes("text-embedding-004") && !ids.includes("imagen-4"), "文章を作れるモデルだけ");
+      await rejects(ai.listModels({ provider: "gemini", apiKey: "wrong" }), /Gemini がリクエストを受け付けませんでした（400）: .*API key not valid/, "Gemini のキー違い");
+      console.log("OK: Gemini");
+    }
+
+    // ── OpenAI 互換 ──
+    {
+      const cfg = { provider: "compatible", apiKey: null, model: "qwen3:14b", baseUrl: m.url + "/compat/v1/" };
+      const reqs = since();
+      checkStyle(await tasks.makeTelopStyle(cfg, { instruction: "くるっと", sampleText: "テスト" }), "互換");
+      const [a, b] = reqs();
+      assert.strictEqual(a.path, "/compat/v1/chat/completions", "URL 末尾の / は取る");
+      assert.strictEqual(a.body.response_format.type, "json_schema");
+      assert.strictEqual(b.body.response_format.type, "json_object", "構造化出力に対応していなければ JSON モード");
+      assert.match(b.body.messages[0].content, /JSON スキーマ/);
+      assert.strictEqual(a.headers.authorization, undefined, "キーが空なら送らない");
+      checkRevision(await tasks.revise(cfg, { project, instruction: "2カット目を大きく", catalog }), "互換");
+      assert.deepStrictEqual(await ai.listModels(cfg), ["llama4:8b", "qwen3:14b"]);
+      await rejects(tasks.makeTelopStyle({ ...cfg, baseUrl: "" }, { instruction: "x", sampleText: "x" }), /接続先 URL が設定されていません/, "互換の URL なし");
+      await rejects(tasks.makeTelopStyle({ ...cfg, baseUrl: "http://127.0.0.1:1/v1" }, { instruction: "x", sampleText: "x" }), /につながりません/, "互換の接続先なし");
+      console.log("OK: OpenAI 互換");
+    }
+
+    // ── 返答の取り出し・モデル選び ──
+    {
+      const { extractJSON, pickOpenAIModel } = require("../src/main/ai/openai.js");
+      const { pickGeminiModel } = require("../src/main/ai/gemini.js");
+      assert.strictEqual(extractJSON('前置き {"a":1} あと'), '{"a":1}');
+      assert.strictEqual(extractJSON('```json\n{"a":1}\n```'), '{"a":1}');
+      assert.strictEqual(pickOpenAIModel(["gpt-5", "gpt-5.5", "gpt-10"]), "gpt-10", "番号は数として比べる");
+      assert.strictEqual(pickOpenAIModel(["o4-mini", "whisper-1"]), null);
+      assert.strictEqual(pickGeminiModel(["gemini-3.5-pro"]), "gemini-3.5-pro", "flash が無ければ pro");
+      console.log("OK: 返答の取り出し・モデル選び");
+    }
+    console.log("OK: AI の呼び出し（4 種類）");
+  } finally {
+    m.server.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

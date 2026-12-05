@@ -1,11 +1,12 @@
-// Electron のメインプロセス。画面（renderer）からの依頼を受けて、ファイル・VOICEVOX・Claude・ffmpeg を扱う。
+// Electron のメインプロセス。画面（renderer）からの依頼を受けて、ファイル・VOICEVOX・AI（Claude / ChatGPT / Gemini など）・ffmpeg を扱う。
 const fs = require("fs");
 const path = require("path");
 const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const config = require("./config.js");
 const library = require("./library.js");
 const voicevox = require("./voicevox.js");
-const claude = require("./claude.js");
+const ai = require("./ai/index.js");
+const tasks = require("./ai/tasks.js");
 const render = require("./render.js");
 
 app.setName("ShortMaker");
@@ -122,10 +123,28 @@ handle("voices:preview", async ({ text, speaker, speed }) => {
   return wav.toString("base64");
 });
 
-// ── Claude ────────────────────────────────────────────
+// ── AI（テロップの出方づくり・修正指示） ───────────────
 
-handle("claude:style", (args) => claude.makeTelopStyle(config.getApiKey(), { ...args, model: config.getPublic().claudeModel }));
-handle("claude:revise", (args) => claude.revise(config.getApiKey(), { ...args, model: config.getPublic().claudeModel }));
+// モデル名が空のとき、AI 側の一覧から自動で選んだものを覚えておく
+function rememberModel(provider) {
+  return (model) => config.setModel(provider, model);
+}
+
+handle("ai:style", (args) => {
+  const cfg = config.getAiConfig();
+  return tasks.makeTelopStyle(cfg, args, rememberModel(cfg.provider));
+});
+handle("ai:revise", (args) => {
+  const cfg = config.getAiConfig();
+  return tasks.revise(cfg, args, rememberModel(cfg.provider));
+});
+// 設定画面の「一覧を取得」。保存前に入力したキーや URL でも試せるようにする
+handle("ai:models", ({ provider, apiKey, baseUrl } = {}) => {
+  const cfg = config.getAiConfig(provider);
+  if (typeof apiKey === "string" && apiKey.trim()) cfg.apiKey = apiKey.trim();
+  if (typeof baseUrl === "string" && baseUrl.trim()) cfg.baseUrl = baseUrl.trim();
+  return ai.listModels(cfg);
+});
 
 // ── プロジェクトの保存 ─────────────────────────────────
 

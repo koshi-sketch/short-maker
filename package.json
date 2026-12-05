@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/run-e2e.js",
-    "test:render": "node test/render-smoke.js"
+    "test:render": "node test/render-smoke.js",
+    "test:ai": "node test/ai-mock.js"
   },
   "license": "UNLICENSED",
   "dependencies": {

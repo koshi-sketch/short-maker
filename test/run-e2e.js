@@ -16,36 +16,63 @@ const TelopFX = require("../src/shared/telop.js");
 const OUT = path.join(__dirname, ".out");
 const SHOTS = path.join(OUT, "shots");
 
-function mockClaude() {
+// 偽の AI サーバー。Claude（/v1/messages）と Gemini（/gemini/v1beta/...）の両方に答える
+function mockAI() {
   const requests = [];
+  const reply = (userText) => {
+    const isRevise = /修正指示/.test(userText);
+    return isRevise
+      ? {
+          summary: "・2カット目の出方を「大きく出て縮む」にしました\n・BGM を小さくしました",
+          cuts: JSON.parse(/## 今の設定\n([\s\S]*?)\n\n## 使える/.exec(userText)[1]).cuts.map(({ media, ...c }) => ({
+            ...c,
+            telopStyle: c.index === 1 ? "zoomOut" : c.telopStyle,
+          })),
+          bgm: "テスト曲",
+          bgmVolume: 0.1,
+          voiceId: 1,
+          narrationSpeed: 1,
+          seVolume: 0.8,
+          newStyles: [],
+        }
+      : { name: "回って登場", spec: { ...TelopFX.PRESETS[3].spec, from: { ...TelopFX.PRESETS[3].spec.from, rotate: -180 }, style: { ...TelopFX.PRESETS[3].spec.style, color: "#ffe14d" } } };
+  };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (d) => (body += d));
     req.on("end", () => {
-      const j = JSON.parse(body || "{}");
-      requests.push(j);
-      const isRevise = /修正指示/.test(JSON.stringify(j.messages));
-      const out = isRevise
-        ? {
-            summary: "・2カット目の出方を「大きく出て縮む」にしました\n・BGM を小さくしました",
-            cuts: JSON.parse(/## 今の設定\n([\s\S]*?)\n\n## 使える/.exec(j.messages[0].content)[1]).cuts.map((c) => ({
-              ...c,
-              media: undefined,
-              telopStyle: c.index === 1 ? "zoomOut" : c.telopStyle,
-            })).map(({ media, ...c }) => c),
-            bgm: "テスト曲",
-            bgmVolume: 0.1,
-            voiceId: 1,
-            narrationSpeed: 1,
-            seVolume: 0.8,
-            newStyles: [],
-          }
-        : { name: "回って登場", spec: { ...TelopFX.PRESETS[3].spec, from: { ...TelopFX.PRESETS[3].spec.from, rotate: -180 }, style: { ...TelopFX.PRESETS[3].spec.style, color: "#ffe14d" } } };
+      const j = body ? JSON.parse(body) : {};
+      const u = new URL(req.url, "http://x");
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ id: "m", type: "message", role: "assistant", model: j.model, content: [{ type: "text", text: JSON.stringify(out) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+      if (u.pathname === "/v1/messages") {
+        requests.push({ provider: "claude", model: j.model });
+        const out = reply(j.messages[0].content);
+        return res.end(JSON.stringify({ id: "m", type: "message", role: "assistant", model: j.model, content: [{ type: "text", text: JSON.stringify(out) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+      }
+      if (u.pathname === "/gemini/v1beta/models") {
+        return res.end(JSON.stringify({ models: ["gemini-3.5-pro", "gemini-3.8-flash", "gemini-3.8-flash-lite"].map((id) => ({ name: "models/" + id, supportedGenerationMethods: ["generateContent"] })) }));
+      }
+      const g = /^\/gemini\/v1beta\/models\/([^/:]+):generateContent$/.exec(u.pathname);
+      if (g) {
+        requests.push({ provider: "gemini", model: g[1], key: req.headers["x-goog-api-key"] });
+        const out = reply(j.contents[0].parts[0].text);
+        return res.end(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: JSON.stringify(out) }] }, finishReason: "STOP" }] }));
+      }
+      res.statusCode = 404;
+      res.end("{}");
     });
   });
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ server, requests, url: `http://127.0.0.1:${server.address().port}` })));
+}
+
+async function openSettings(page) {
+  await page.click("#btn-settings");
+  await page.waitForSelector("#set-ai");
+}
+
+async function saveSettings(page) {
+  await page.click("#btn-save-settings");
+  await page.waitForSelector("#modal.hidden", { state: "attached" });
 }
 
 (async () => {
@@ -53,14 +80,15 @@ function mockClaude() {
   const f = fixtures.make(OUT);
   for (const old of fs.readdirSync(path.join(f.library, "output"))) fs.rmSync(path.join(f.library, "output", old));
   const vv = await mockVV.start();
-  const cl = await mockClaude();
+  const cl = await mockAI();
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "shortmaker-e2e-"));
+  // 最初の版の保存形式（apiKeyPlain）のまま。Claude のキーとして引き継がれるかも確かめる
   fs.writeFileSync(path.join(userData, "config.json"), JSON.stringify({ voicevoxUrl: vv.url, libraryDir: f.library, apiKeyPlain: "sk-test" }));
 
   const app = await electron.launch({
     executablePath: require("electron"),
     args: ["--no-sandbox", path.join(__dirname, "..")],
-    env: { ...process.env, SHORTMAKER_USER_DATA: userData, ANTHROPIC_BASE_URL: cl.url },
+    env: { ...process.env, SHORTMAKER_USER_DATA: userData, ANTHROPIC_BASE_URL: cl.url, SHORTMAKER_GEMINI_BASE: cl.url + "/gemini/v1beta" },
   });
   const errors = [];
   let page = null;
@@ -89,8 +117,23 @@ function mockClaude() {
     for (let i = 0; i < 3; i++) await page.fill(`textarea[data-cut="${i}"]`, texts[i]);
     await shot("2-telop");
 
-    // 3. テロップの出方（プリセットと、Claude で作るカスタム）
+    // 設定：AI を Gemini に切り替える（Claude のキーは前の形式から引き継がれている）
+    await openSettings(page);
+    assert.strictEqual(await page.inputValue("#set-ai"), "claude");
+    assert.ok(await page.isVisible("text=保存したキーを削除"), "前の形式のキーが Claude のキーとして引き継がれている");
+    await page.selectOption("#set-ai", "gemini");
+    await page.waitForSelector("text=Google AI Studio");
+    await page.fill("#set-key", "gm-key");
+    await page.click("#btn-list-models");
+    await page.waitForSelector("text=Gemini につながりました（モデル 3 件）");
+    assert.strictEqual(await page.inputValue("#set-model"), "", "モデルは空のまま（おすすめを自動で選ぶ）");
+    await page.waitForTimeout(300);
+    await shot("0-settings-gemini");
+    await saveSettings(page);
+
+    // 3. テロップの出方（プリセットと、Gemini で作るカスタム）
     await page.click("#btn-next");
+    assert.strictEqual((await page.innerText("#btn-make-style")).trim(), "Gemini で作る");
     await page.click('.card[data-style="pop"]');
     await page.click(".cutlist .item >> nth=1");
     await page.click('.card[data-style="charBounce"]');
@@ -132,6 +175,21 @@ function mockClaude() {
     assert.strictEqual(p1.cuts[2].telopStyle.startsWith("custom:"), true);
     checkVideo(p1.lastOutput, "first");
 
+    // Gemini で作った出方の結果と、自動で選んだモデルが保存されていること
+    assert.deepStrictEqual(cl.requests, [{ provider: "gemini", model: "gemini-3.8-flash", key: "gm-key" }]);
+    const cfg1 = JSON.parse(fs.readFileSync(path.join(userData, "config.json"), "utf8"));
+    assert.strictEqual(cfg1.aiProvider, "gemini");
+    assert.strictEqual(cfg1.models.gemini, "gemini-3.8-flash");
+    assert.ok(cfg1.apiKeys.claude && cfg1.apiKeys.gemini && !cfg1.apiKeyPlain, "キーが AI ごとに保存されている");
+    assert.ok(!JSON.stringify(cfg1).includes("gm-key") || cfg1.apiKeys.gemini.plain === "gm-key", "暗号化できる環境ならキーは平文で残らない");
+
+    // 設定：Claude に戻す（Gemini のキーは消えない）
+    await openSettings(page);
+    assert.strictEqual(await page.inputValue("#set-ai"), "gemini");
+    assert.strictEqual(await page.inputValue("#set-model"), "gemini-3.8-flash");
+    await page.selectOption("#set-ai", "claude");
+    await saveSettings(page);
+
     // 8. 修正指示 → Claude → 作り直し
     await page.fill("#revise-text", "2カット目をもっと派手に。BGM を小さく");
     const before = p1.lastOutput;
@@ -149,7 +207,8 @@ function mockClaude() {
     assert.strictEqual(p2.revisions.length, 1);
     assert.notStrictEqual(p2.lastOutput, before);
     checkVideo(p2.lastOutput, "revised");
-    assert.strictEqual(cl.requests.length, 2);
+    assert.deepStrictEqual(cl.requests.map((r) => r.provider), ["gemini", "claude"]);
+    assert.strictEqual(cl.requests[1].model, "claude-opus-5-5");
     assert.deepStrictEqual(errors, [], "画面にエラーが出ていない");
     console.log("OK: e2e", p2.lastOutput);
   } catch (e) {

@@ -1,0 +1,58 @@
+// Claude（Anthropic）。公式 SDK で呼ぶ。
+// API キーを保存していなければ、SDK が ANTHROPIC_API_KEY や `ant auth login` の資格情報を探す。
+const Anthropic = require("@anthropic-ai/sdk");
+const { AiError } = require("./errors.js");
+
+const AnthropicClient = Anthropic.default || Anthropic;
+const DEFAULT_MODEL = "claude-opus-5-5";
+
+function client(apiKey) {
+  return apiKey ? new AnthropicClient({ apiKey }) : new AnthropicClient();
+}
+
+async function askJSON(cfg, { system, user, schema }) {
+  let res;
+  try {
+    res = await client(cfg.apiKey).beta.messages.create({
+      model: cfg.model || DEFAULT_MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "medium", format: { type: "json_schema", schema } },
+      system,
+      messages: [{ role: "user", content: user }],
+    });
+  } catch (e) {
+    throw new AiError(explain(e));
+  }
+  if (res.stop_reason === "refusal") throw new AiError("Claude がこの指示には応じられないと判断しました。言い方を変えて試してください");
+  if (res.stop_reason === "max_tokens") throw new AiError("Claude の返答が途中で切れました。もう一度試してください");
+  return res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+function explain(e) {
+  const A = AnthropicClient;
+  if (e instanceof A.AuthenticationError) return "Claude の API キーが正しくありません（設定で確認してください）";
+  if (e instanceof A.PermissionDeniedError) return "この API キーでは Claude を使えません（権限がありません）";
+  if (e instanceof A.NotFoundError) return "Claude のモデルが見つかりません。設定のモデル名を確認してください";
+  if (e instanceof A.RateLimitError) return "Claude の利用上限に達しました。少し待ってから試してください";
+  if (e instanceof A.BadRequestError) return "Claude へのリクエストが受け付けられませんでした: " + e.message;
+  if (e instanceof A.APIConnectionError) return "Claude につながりません。ネットワークを確認してください";
+  if (e instanceof A.APIError) return `Claude でエラーが起きました（${e.status}）: ${e.message}`;
+  if (/authentication|api key|apiKey/i.test(String(e && e.message))) {
+    return "Claude の API キーが設定されていません。「設定」で入れるか、ターミナルで ant auth login を実行してください";
+  }
+  return String((e && e.message) || e);
+}
+
+async function listModels(cfg) {
+  try {
+    const out = [];
+    for await (const m of client(cfg.apiKey).models.list()) out.push(m.id);
+    return out;
+  } catch (e) {
+    throw new AiError(explain(e));
+  }
+}
+
+module.exports = { askJSON, listModels, DEFAULT_MODEL };

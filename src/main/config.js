@@ -1,16 +1,18 @@
 // 設定の読み書き。保存先は Electron の userData（Mac なら ~/Library/Application Support/short-maker）。
-// Claude の API キーは safeStorage（Mac ではキーチェーン）で暗号化して保存する。
+// AI の API キーは safeStorage（Mac ではキーチェーン）で暗号化して、AI ごとに保存する。
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { app, safeStorage } = require("electron");
+const { PROVIDERS } = require("./ai/index.js");
 
 const DEFAULTS = {
   voicevoxUrl: "http://127.0.0.1:50021",
   libraryDir: path.join(os.homedir(), "Documents", "ShortMaker"),
   ffmpegPath: "",
   ffprobePath: "",
-  claudeModel: "claude-opus-5-5",
+  aiProvider: "claude",
+  compatibleBaseUrl: "",
 };
 
 function file() {
@@ -18,11 +20,23 @@ function file() {
 }
 
 function readRaw() {
+  let raw = {};
   try {
-    return JSON.parse(fs.readFileSync(file(), "utf8"));
-  } catch {
-    return {};
+    raw = JSON.parse(fs.readFileSync(file(), "utf8"));
+  } catch {}
+  // 最初の版（Claude だけ）の保存形式からの引き継ぎ
+  raw.apiKeys = raw.apiKeys || {};
+  raw.models = raw.models || {};
+  if (raw.apiKeyEnc || raw.apiKeyPlain) {
+    raw.apiKeys.claude = raw.apiKeyEnc ? { enc: raw.apiKeyEnc } : { plain: raw.apiKeyPlain };
+    delete raw.apiKeyEnc;
+    delete raw.apiKeyPlain;
   }
+  if (raw.claudeModel) {
+    raw.models.claude = raw.models.claude || raw.claudeModel;
+    delete raw.claudeModel;
+  }
+  return raw;
 }
 
 function writeRaw(obj) {
@@ -35,37 +49,66 @@ function getPublic() {
   const raw = readRaw();
   const out = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (typeof raw[k] === "string" && raw[k]) out[k] = raw[k];
-  out.hasApiKey = Boolean(raw.apiKeyEnc || raw.apiKeyPlain);
+  out.providers = PROVIDERS.map((p) => ({
+    id: p.id,
+    name: p.name,
+    short: p.short,
+    keyHelp: p.keyHelp,
+    keyOptional: Boolean(p.keyOptional),
+    needsBaseUrl: Boolean(p.needsBaseUrl),
+    model: raw.models[p.id] || p.defaultModel || "",
+    hasKey: Boolean(raw.apiKeys[p.id]),
+  }));
+  out.ai = out.providers.find((p) => p.id === out.aiProvider) || out.providers[0];
   return out;
 }
 
+function encode(key) {
+  return safeStorage.isEncryptionAvailable() ? { enc: safeStorage.encryptString(key).toString("base64") } : { plain: key };
+}
+
+function decode(entry) {
+  if (!entry) return null;
+  try {
+    if (entry.enc) return safeStorage.decryptString(Buffer.from(entry.enc, "base64"));
+  } catch {
+    return null;
+  }
+  return entry.plain || null;
+}
+
+/**
+ * patch: { voicevoxUrl, libraryDir, ffmpegPath, aiProvider, compatibleBaseUrl,
+ *          apiKeys: { [provider]: "キー" | "" }（"" で削除）, models: { [provider]: "モデル名" } }
+ */
 function setPublic(patch) {
   const raw = readRaw();
   for (const k of Object.keys(DEFAULTS)) {
     if (typeof patch[k] === "string") raw[k] = patch[k].trim();
   }
-  if (typeof patch.apiKey === "string") {
-    delete raw.apiKeyEnc;
-    delete raw.apiKeyPlain;
-    const key = patch.apiKey.trim();
-    if (key) {
-      if (safeStorage.isEncryptionAvailable()) raw.apiKeyEnc = safeStorage.encryptString(key).toString("base64");
-      else raw.apiKeyPlain = key; // 暗号化が使えない環境（Linux の一部など）だけ平文
-    }
+  for (const [id, key] of Object.entries(patch.apiKeys || {})) {
+    if (typeof key !== "string") continue;
+    if (key.trim()) raw.apiKeys[id] = encode(key.trim());
+    else delete raw.apiKeys[id];
+  }
+  for (const [id, model] of Object.entries(patch.models || {})) {
+    if (typeof model === "string") raw.models[id] = model.trim();
   }
   writeRaw(raw);
   return getPublic();
 }
 
-/** 保存された API キー。無ければ null（その場合 SDK が ANTHROPIC_API_KEY や ant auth login を探す） */
-function getApiKey() {
-  const raw = readRaw();
-  try {
-    if (raw.apiKeyEnc) return safeStorage.decryptString(Buffer.from(raw.apiKeyEnc, "base64"));
-  } catch {
-    return null;
-  }
-  return raw.apiKeyPlain || null;
+function setModel(providerId, model) {
+  setPublic({ models: { [providerId]: model } });
 }
 
-module.exports = { getPublic, setPublic, getApiKey, DEFAULTS };
+/** AI を呼ぶのに必要な情報（API キーを含む。main プロセスの中だけで使う） */
+function getAiConfig(providerId) {
+  const raw = readRaw();
+  const pub = getPublic();
+  const id = providerId || pub.aiProvider;
+  const p = pub.providers.find((x) => x.id === id) || pub.providers[0];
+  return { provider: p.id, apiKey: decode(raw.apiKeys[p.id]), model: p.model, baseUrl: pub.compatibleBaseUrl };
+}
+
+module.exports = { getPublic, setPublic, setModel, getAiConfig, DEFAULTS };

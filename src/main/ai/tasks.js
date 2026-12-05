@@ -1,15 +1,10 @@
-// Claude を使う 2 か所:
+// AI を使う 2 か所（どの AI でも同じ）:
 //   1. テロップの出方を文章で指示 → 出方のスペック（telop.js の形式）を作る
 //   2. できた動画への修正指示 → プロジェクトの設定をどう変えるかを返す
-// どちらも構造化出力（JSON スキーマ）で受け取り、値は telop.js の normalizeSpec などで丸めてから使う。
-const Anthropic = require("@anthropic-ai/sdk");
-const TelopFX = require("../shared/telop.js");
-
-const AnthropicClient = Anthropic.default || Anthropic;
-
-function client(apiKey) {
-  return apiKey ? new AnthropicClient({ apiKey }) : new AnthropicClient();
-}
+// どちらも JSON スキーマで形を指定して受け取り、値は telop.js の normalizeSpec などで丸めてから使う。
+// 実際の呼び出しは ai/index.js の askJSON が、設定で選ばれた AI（Claude / ChatGPT / Gemini / 互換）に振り分ける。
+const TelopFX = require("../../shared/telop.js");
+const ai = require("./index.js");
 
 // ── スキーマ ───────────────────────────────────────────
 
@@ -56,52 +51,10 @@ const SPEC_GUIDE = `テロップの出方は次の JSON で表す（画面は 10
 - box: 文字の後ろの帯。enabled、color（#rrggbb）、opacity（0〜1）、grow（true なら帯が左から伸びてから文字が出る）
 - style: color（文字色 #rrggbb）、strokeColor（フチの色）、strokeWidth（フチの太さ 0〜30、0 でフチなし）、fontScale（文字の大きさ 0.4〜2.5、1 が標準）、position（bottom / center / top）、shadow（影）`;
 
-// ── 共通の呼び出し ─────────────────────────────────────
-
-async function ask(apiKey, { system, user, schema, model }) {
-  let res;
-  try {
-    res = await client(apiKey).beta.messages.create({
-      model: model || "claude-opus-5-5",
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "medium", format: { type: "json_schema", schema } },
-      system,
-      messages: [{ role: "user", content: user }],
-    });
-  } catch (e) {
-    throw new Error(explain(e));
-  }
-  if (res.stop_reason === "refusal") {
-    throw new Error("Claude がこの指示には応じられないと判断しました。言い方を変えて試してください");
-  }
-  if (res.stop_reason === "max_tokens") throw new Error("Claude の返答が途中で切れました。もう一度試してください");
-  const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("Claude の返答を読み取れませんでした。もう一度試してください");
-  }
-}
-
-function explain(e) {
-  const A = AnthropicClient;
-  if (e instanceof A.AuthenticationError) return "Claude の API キーが正しくありません（設定で確認してください）";
-  if (e instanceof A.PermissionDeniedError) return "この API キーでは Claude を使えません（権限がありません）";
-  if (e instanceof A.RateLimitError) return "Claude の利用上限に達しました。少し待ってから試してください";
-  if (e instanceof A.BadRequestError) return "Claude へのリクエストが受け付けられませんでした: " + e.message;
-  if (e instanceof A.APIConnectionError) return "Claude につながりません。ネットワークを確認してください";
-  if (e instanceof A.APIError) return `Claude でエラーが起きました（${e.status}）: ${e.message}`;
-  if (/authentication|api key|apiKey/i.test(String(e && e.message))) {
-    return "Claude の API キーが設定されていません。右上の「設定」で入れるか、ターミナルで ant auth login を実行してください";
-  }
-  return String((e && e.message) || e);
-}
-
 // ── 1. テロップの出方を作る ─────────────────────────────
 
-async function makeTelopStyle(apiKey, { instruction, sampleText, model }) {
+/** cfg: { provider, apiKey, model, baseUrl }, onModelPicked: モデルを自動で選んだときに呼ばれる */
+async function makeTelopStyle(cfg, { instruction, sampleText }, onModelPicked) {
   const schema = obj({ name: STR, spec: SPEC_SCHEMA });
   const system = `あなたはショート動画のテロップのモーションデザイナーです。
 ユーザーの指示に合うテロップの出方を 1 つ作ります。
@@ -114,7 +67,7 @@ ${TelopFX.PRESETS.map((p) => `- ${p.name}: ${JSON.stringify(p.spec)}`).join("\n"
 name は、その出方を一覧で見分けるための短い日本語の名前（12 文字以内）にする。
 指示にない項目は、見やすく自然な値にする（白い文字に黒いフチ、下寄せが標準）。`;
   const user = `テロップの例文: 「${sampleText || "テロップ"}」\n\n出方の指示: ${instruction}`;
-  const out = await ask(apiKey, { system, user, schema, model });
+  const out = await ai.askJSON(cfg, { system, user, schema, schemaName: "telop_style" }, onModelPicked);
   return { name: String(out.name || "カスタム").slice(0, 20), spec: TelopFX.normalizeSpec(out.spec) };
 }
 
@@ -157,7 +110,7 @@ const REVISION_SCHEMA = obj({
  * project: 画面の状態, catalog: { bgm:[{name,file}], se:[{name,file}], voices:[{id,name}] }
  * 返り値: { summary, project（変更後） }
  */
-async function revise(apiKey, { project, instruction, catalog, model }) {
+async function revise(cfg, { project, instruction, catalog }, onModelPicked) {
   const bgmByFile = new Map((catalog.bgm || []).map((b) => [b.file, b.name]));
   const seByFile = new Map((catalog.se || []).map((s) => [s.file, s.name]));
   const styles = [
@@ -222,7 +175,7 @@ ${(catalog.voices || []).map((v) => `- ${v.id}: ${v.name}`).join("\n") || "（VO
 ## 修正指示
 ${instruction}`;
 
-  const out = await ask(apiKey, { system, user, schema: REVISION_SCHEMA, model });
+  const out = await ai.askJSON(cfg, { system, user, schema: REVISION_SCHEMA, schemaName: "revision" }, onModelPicked);
   return { summary: String(out.summary || ""), project: applyRevision(project, out, catalog) };
 }
 

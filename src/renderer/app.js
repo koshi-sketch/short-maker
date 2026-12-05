@@ -490,14 +490,15 @@ function viewStyle() {
   };
 
   const instr = h("textarea", { rows: 2, placeholder: "例：文字が上から一文字ずつ落ちてきて、ぽよんと弾む。黄色い文字。", id: "style-instruction" });
-  const makeBtn = h("button", { class: "primary", id: "btn-make-style" }, "Claude で作る");
+  const makeLabel = `${aiShort()} で作る`;
+  const makeBtn = h("button", { class: "primary", id: "btn-make-style" }, makeLabel);
   makeBtn.addEventListener("click", async () => {
     const instruction = instr.value.trim();
     if (!instruction) return toast("どんな出方にしたいかを書いてください");
     makeBtn.disabled = true;
     makeBtn.replaceChildren(h("span", { class: "spin" }), " 作成中…");
     try {
-      const r = await api.claude.style({ instruction, sampleText: text() });
+      const r = await api.ai.style({ instruction, sampleText: text() });
       const id = uid();
       p.customStyles.push({ id, name: r.name, instruction, spec: r.spec });
       cut.telopStyle = "custom:" + id;
@@ -506,7 +507,7 @@ function viewStyle() {
     } catch (e) {
       toast(e.message, true);
       makeBtn.disabled = false;
-      makeBtn.textContent = "Claude で作る";
+      makeBtn.textContent = makeLabel;
     }
   });
 
@@ -546,7 +547,7 @@ function viewStyle() {
           h("button", { onclick: () => { p.cuts.forEach((c) => (c.telopStyle = cut.telopStyle)); changed(true); toast("全カットを同じ出方にしました"); } }, `「${styleName(cut.telopStyle)}」を全カットに使う`),
         ),
         h("h3", {}, "合うものがないとき：文章で指示する"),
-        h("div", { class: "box" }, instr, h("div", { class: "row", style: { marginTop: "8px" } }, makeBtn, h("span", { class: "muted small" }, "作った出方は一覧の最後に追加され、ほかのカットでも使えます。"))),
+        h("div", { class: "box" }, instr, h("div", { class: "row", style: { marginTop: "8px" } }, makeBtn, h("span", { class: "muted small" }, "作った出方は一覧の最後に追加され、ほかのカットでも使えます。使う AI（Claude・ChatGPT・Gemini など）は右上の「設定」で変えられます。"))),
       ),
     ),
   );
@@ -866,10 +867,10 @@ function viewReview() {
     const instruction = instr.value.trim();
     if (!instruction) return toast("直したいところを書いてください");
     btn.disabled = true;
-    btn.replaceChildren(h("span", { class: "spin" }), " Claude が修正内容を考えています…");
+    btn.replaceChildren(h("span", { class: "spin" }), ` ${aiShort()} が修正内容を考えています…`);
     try {
       const catalog = { bgm: state.library.bgm, se: state.library.se, voices: state.voices.map((v) => ({ id: v.id, name: v.name })) };
-      const r = await api.claude.revise({ project: state.project, instruction, catalog });
+      const r = await api.ai.revise({ project: state.project, instruction, catalog });
       state.undo.push(JSON.parse(JSON.stringify(state.project)));
       const next = normalizeProject(r.project);
       next.revisions = [...state.project.revisions, { instruction, summary: r.summary, at: new Date().toISOString() }];
@@ -891,7 +892,7 @@ function viewReview() {
     "div",
     {},
     h("h2", {}, "8. レビューと修正"),
-    h("p", { class: "lead" }, "できた動画を確認して、直したいところがあれば文章で書いてください。Claude が設定を書き換えて作り直します。個別に直したいときは、左の手順に戻って変えてから「7. 生成」でも作り直せます。"),
+    h("p", { class: "lead" }, `できた動画を確認して、直したいところがあれば文章で書いてください。AI（いまは ${aiName()}）が設定を書き換えて作り直します。個別に直したいときは、左の手順に戻って変えてから「7. 生成」でも作り直せます。`),
     h(
       "div",
       { class: "review" },
@@ -912,22 +913,98 @@ function viewReview() {
 
 // ── 設定 ──────────────────────────────────────────────
 
-function openSettings() {
+function aiShort() {
+  return (state.settings && state.settings.ai && state.settings.ai.short) || "AI";
+}
+
+function aiName() {
+  return (state.settings && state.settings.ai && state.settings.ai.name) || "AI";
+}
+
+async function openSettings() {
+  // AI が自動で選んだモデルなど、裏で変わった設定も見せるため、開くたびに読み直す
+  try {
+    state.settings = await api.settings.get();
+  } catch {}
   const s = state.settings;
   const modal = document.getElementById("modal");
-  const key = h("input", { type: "password", placeholder: s.hasApiKey ? "保存済み（変えるときだけ入力）" : "sk-ant-…", id: "set-key" });
+  const close = () => modal.classList.add("hidden");
+
+  // AI ごとの入力中の値（切り替えても消えないように持っておく）
+  const draft = {};
+  for (const p of s.providers) draft[p.id] = { key: "", model: p.model || "", models: [], removeKey: false };
+  let baseUrl = s.compatibleBaseUrl || "";
+  let current = s.aiProvider;
+
+  const providerSel = h("select", { id: "set-ai" }, s.providers.map((p) => h("option", { value: p.id, selected: p.id === current }, p.name)));
+  const aiBox = h("div", { id: "set-ai-box" });
+
+  const renderAi = () => {
+    const p = s.providers.find((x) => x.id === current);
+    const d = draft[p.id];
+    const saved = p.hasKey && !d.removeKey;
+    const key = h("input", {
+      type: "password",
+      id: "set-key",
+      value: d.key,
+      placeholder: saved ? "保存済み（変えるときだけ入力）" : p.keyOptional ? "なくても使えます" : "API キー",
+      oninput: (e) => (d.key = e.target.value),
+    });
+    const listId = "models-" + p.id;
+    const model = h("input", {
+      type: "text",
+      id: "set-model",
+      list: listId,
+      value: d.model,
+      placeholder: p.id === "openai" || p.id === "gemini" ? "空ならおすすめを自動で選ぶ" : "モデル名",
+      oninput: (e) => (d.model = e.target.value),
+    });
+    const datalist = h("datalist", { id: listId }, d.models.map((m) => h("option", { value: m })));
+    const listBtn = h("button", { class: "small", id: "btn-list-models" }, "一覧を取得");
+    const listMsg = h("div", { class: "muted small", style: { marginTop: "4px" } }, d.models.length ? `${d.models.length} 件。入力欄をクリックすると候補が出ます` : "");
+    listBtn.addEventListener("click", async () => {
+      listBtn.disabled = true;
+      listMsg.textContent = "取得中…";
+      try {
+        d.models = await api.ai.models({ provider: p.id, apiKey: d.key, baseUrl });
+        renderAi();
+        toast(d.models.length ? `${p.short} につながりました（モデル ${d.models.length} 件）` : "モデルが見つかりませんでした");
+      } catch (e) {
+        listMsg.textContent = "";
+        listBtn.disabled = false;
+        toast(e.message, true);
+      }
+    });
+    const base = p.needsBaseUrl
+      ? h("div", { class: "field" }, h("label", {}, "接続先の URL"),
+          h("input", { type: "text", id: "set-base", value: baseUrl, placeholder: "例：https://openrouter.ai/api/v1 ／ http://localhost:11434/v1", oninput: (e) => (baseUrl = e.target.value) }))
+      : null;
+    aiBox.replaceChildren(
+      ...(base ? [base] : []),
+      h("div", { class: "field" }, h("label", {}, `${p.short} の API キー`), key,
+        h("div", { class: "muted small", style: { marginTop: "4px" } }, p.keyHelp, "キーは Mac のキーチェーンで暗号化して保存します。"),
+        saved ? h("button", { class: "small", style: { marginTop: "6px" }, onclick: () => { d.removeKey = true; d.key = ""; renderAi(); } }, "保存したキーを削除") : null,
+        d.removeKey ? h("div", { class: "muted small", style: { marginTop: "4px" } }, "「保存」を押すとキーを削除します") : null),
+      h("div", { class: "field" }, h("label", {}, "モデル"), h("div", { class: "row" }, model, listBtn), datalist, listMsg),
+    );
+  };
+  providerSel.addEventListener("change", () => {
+    current = providerSel.value;
+    renderAi();
+  });
+  renderAi();
+
   const vv = h("input", { type: "text", value: s.voicevoxUrl, id: "set-vv" });
   const lib = h("input", { type: "text", value: s.libraryDir, id: "set-lib" });
   const ff = h("input", { type: "text", value: s.ffmpegPath, placeholder: "空なら同梱の ffmpeg を使う", id: "set-ff" });
-  const close = () => modal.classList.add("hidden");
   modal.replaceChildren(
     h(
       "div",
       { class: "dialog" },
       h("h2", {}, "設定"),
-      h("div", { class: "field" }, h("label", {}, "Claude の API キー"), key,
-        h("div", { class: "muted small", style: { marginTop: "4px" } }, "ターミナルで ant auth login を済ませてあれば、空のままで使えます。キーは Mac のキーチェーンで暗号化して保存します。"),
-        s.hasApiKey ? h("button", { class: "small", style: { marginTop: "6px" }, onclick: async () => { state.settings = await api.settings.set({ apiKey: "" }); toast("API キーを削除しました"); close(); } }, "保存したキーを削除") : null),
+      h("div", { class: "field" }, h("label", {}, "使う AI（テロップの出方づくりと、修正の指示）"), providerSel),
+      aiBox,
+      h("hr", {}),
       h("div", { class: "field" }, h("label", {}, "VOICEVOX の URL"), vv),
       h("div", { class: "field" }, h("label", {}, "素材フォルダ（bgm・se・output が入る）"), h("div", { class: "row" }, lib, h("button", { class: "small", onclick: async () => { const d = await api.library.pickDir(); if (d) lib.value = d; } }, "選ぶ…"))),
       h("div", { class: "field" }, h("label", {}, "ffmpeg の場所（ふつうは空のまま）"), ff),
@@ -938,9 +1015,14 @@ function openSettings() {
         h("button", { onclick: close }, "キャンセル"),
         h("button", {
           class: "primary",
+          id: "btn-save-settings",
           onclick: async () => {
-            const patch = { voicevoxUrl: vv.value, libraryDir: lib.value, ffmpegPath: ff.value };
-            if (key.value.trim()) patch.apiKey = key.value.trim();
+            const patch = { voicevoxUrl: vv.value, libraryDir: lib.value, ffmpegPath: ff.value, aiProvider: current, compatibleBaseUrl: baseUrl, apiKeys: {}, models: {} };
+            for (const [id, d] of Object.entries(draft)) {
+              if (d.key.trim()) patch.apiKeys[id] = d.key.trim();
+              else if (d.removeKey) patch.apiKeys[id] = "";
+              patch.models[id] = d.model;
+            }
             try {
               state.settings = await api.settings.set(patch);
               close();

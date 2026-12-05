@@ -25,7 +25,11 @@ contextBridge.exposeInMainWorld("api", {
   fileExists: (file) => call("file:exists", file),
   showItem: (file) => call("shell:showItem", file),
   voices: { list: () => call("voices:list"), preview: (args) => call("voices:preview", args) },
-  claude: { style: (args) => call("claude:style", args), revise: (args) => call("claude:revise", args) },
+  ai: {
+    style: (args) => call("ai:style", args),
+    revise: (args) => call("ai:revise", args),
+    models: (args) => call("ai:models", args),
+  },
   project: {
     load: () => call("project:load"),
     save: (p) => call("project:save", p),
