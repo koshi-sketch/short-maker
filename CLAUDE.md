@@ -1,0 +1,46 @@
+# ShortMaker（開発メモ）
+
+縦型ショート動画（1080×1920・30fps）を作る、自分用の Electron デスクトップアプリ。Mac mini で使う。
+使い方は README.md。画面の文言・コメント・コミットメッセージは日本語。
+
+## 流れ（8 ステップ）
+
+1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 10 種 + 文章で指示して AI が作る）
+→ 4 BGM（素材フォルダの bgm/）→ 5 効果音（se/、カットごと）→ 6 ナレーション（VOICEVOX、カットごとに別の文）
+→ 7 生成 → 8 レビューと修正（文章で指示 → AI が設定を書き換えて作り直す）
+
+カットの長さは「自動」ならナレーションの長さに合わせる（手動で秒数指定も可）。
+
+## 構成
+
+- `src/main/main.js` … IPC（`ipcMain.handle` は `{ok, value|error}` を返す）。`SHORTMAKER_USER_DATA` で保存先を変えられる
+- `src/main/preload.js` … `window.api`（contextIsolation・sandbox 有効）
+- `src/main/config.js` … 設定。API キーは AI ごとに safeStorage で暗号化（`apiKeys`）。旧形式 `apiKeyEnc/apiKeyPlain` は Claude のキーとして引き継ぐ
+- `src/main/render.js` … Electron に依存しない書き出し。`plan`（素材の情報取得・ナレーション合成・長さ決め）→ 画面側がテロップのコマを PNG で書く → `compose`
+  - ffmpeg は 2 回に分ける：音（ナレーション・BGM のダッキング・効果音・元の音 → mix.wav）→ 映像（切り出し + テロップ重ね + mix.wav → mp4）
+  - 1 つのグラフにまとめると ffmpeg 7 で時々止まったため分けた。45 秒進まなければ止めて 1 回だけやり直す
+  - HDR（HLG/PQ）は SDR に変換、HEIC は macOS の `sips` で JPEG に変換。libx264 が無ければ h264_videotoolbox
+- `src/shared/telop.js` … テロップの出方の形式（`TelopFX`）。main と画面の両方で使う。AI の出力は `normalizeSpec` で丸めてから使う
+- `src/main/ai/` … AI の切り替え口
+  - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
+  - `claude.js`（@anthropic-ai/sdk、`claude-opus-5-5`）、`openai.js`（Responses API / 互換は Chat Completions）、`gemini.js`（generateContent）
+  - どれも JSON スキーマで形を指定し、受け付けられなければ JSON モード → 文章での指示に切り替える。モデル名が空なら一覧から自動で選んで保存
+- `src/main/voicevox.js` … VOICEVOX の HTTP API（既定 `http://127.0.0.1:50021`）
+- `src/renderer/app.js` … 画面（ライブラリなしの素の DOM。`h()` で組み立てる）
+
+## テスト
+
+```sh
+npm run test:render   # 書き出しだけ（音の組み合わせ 5 通り）
+npm run test:ai       # AI 4 種類の呼び出し（偽の API サーバー）
+npm i --no-save playwright && npm test   # アプリを起動して 1〜8 を画面から操作（Linux では xvfb-run -a npm test）
+```
+
+VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像は `test/.out/shots/`。
+
+## いまの状態
+
+- 最初はクラウド（Linux）で作って、テストはすべてそこで通した。**Mac ではまだ動かしていない**
+- Mac で確かめたいこと：`npm install` と起動、書き出し（libx264 / h264_videotoolbox）、HEIC の写真、iPhone の HDR 動画、
+  ヒラギノでのテロップ表示、VOICEVOX アプリとの接続、safeStorage（キーチェーン）
+- 本物の ChatGPT・Gemini の API にはまだつないでいない（偽のサーバーでのみ確認）
