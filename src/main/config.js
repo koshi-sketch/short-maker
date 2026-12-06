@@ -15,6 +15,36 @@ const DEFAULTS = {
   compatibleBaseUrl: "",
 };
 
+let portableCache;
+/**
+ * ShortMaker.app が bgm・se の入ったフォルダの中にあれば、そのフォルダを使う（アプリとフォルダをまとめて移動・コピーできる）。
+ * 開発中（npm start）は使わない
+ */
+function portableDir() {
+  if (portableCache === undefined) {
+    portableCache = null;
+    // …/ShortMaker/ShortMaker.app/Contents/MacOS/ShortMaker → …/ShortMaker
+    const bundle = path.resolve(process.execPath, "..", "..", "..");
+    if (app.isPackaged && process.platform === "darwin" && bundle.endsWith(".app")) {
+      const dir = path.dirname(bundle);
+      const isDir = (d) => {
+        try {
+          return fs.statSync(d).isDirectory();
+        } catch {
+          return false;
+        }
+      };
+      if (isDir(path.join(dir, "bgm")) && isDir(path.join(dir, "se"))) portableCache = dir;
+    }
+  }
+  return portableCache;
+}
+
+/** ダウンロードしたアプリを初めて開いたとき、macOS が仮の場所（App Translocation）から起動することがある。そのときは同じフォルダが見えない */
+function translocated() {
+  return app.isPackaged && process.execPath.includes("/AppTranslocation/");
+}
+
 function file() {
   return path.join(app.getPath("userData"), "config.json");
 }
@@ -49,6 +79,9 @@ function getPublic() {
   const raw = readRaw();
   const out = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (typeof raw[k] === "string" && raw[k]) out[k] = raw[k];
+  const portable = portableDir();
+  if (portable) out.libraryDir = portable;
+  out.portable = Boolean(portable);
   out.providers = PROVIDERS.map((p) => ({
     id: p.id,
     name: p.name,
@@ -84,6 +117,7 @@ function decode(entry) {
 function setPublic(patch) {
   const raw = readRaw();
   for (const k of Object.keys(DEFAULTS)) {
+    if (k === "libraryDir" && portableDir()) continue; // アプリと同じフォルダを使っているときは変えない
     if (typeof patch[k] === "string") raw[k] = patch[k].trim();
   }
   for (const [id, key] of Object.entries(patch.apiKeys || {})) {
@@ -111,4 +145,15 @@ function getAiConfig(providerId) {
   return { provider: p.id, apiKey: decode(raw.apiKeys[p.id]), model: p.model, baseUrl: pub.compatibleBaseUrl };
 }
 
-module.exports = { getPublic, setPublic, setModel, getAiConfig, DEFAULTS };
+/** 前回起動したときの ShortMaker フォルダを返し、今回のものに書き換える（フォルダごと移動したかを見分ける） */
+function swapLastLibraryDir(now) {
+  const raw = readRaw();
+  const before = raw.lastLibraryDir || null;
+  if (before !== now) {
+    raw.lastLibraryDir = now;
+    writeRaw(raw);
+  }
+  return before;
+}
+
+module.exports = { getPublic, setPublic, setModel, getAiConfig, swapLastLibraryDir, translocated, DEFAULTS };

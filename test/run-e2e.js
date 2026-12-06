@@ -103,12 +103,22 @@ async function saveSettings(page) {
   const cl = await mockAI();
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "shortmaker-e2e-"));
   // 最初の版の保存形式（apiKeyPlain）のまま。Claude のキーとして引き継がれるかも確かめる
-  fs.writeFileSync(path.join(userData, "config.json"), JSON.stringify({ voicevoxUrl: vv.url, libraryDir: f.library, apiKeyPlain: "sk-test" }));
-
-  // SHORTMAKER_APP に npm run dist で作ったアプリの実行ファイル（…/ShortMaker.app/Contents/MacOS/ShortMaker）を入れると、そちらを確かめる
+  // SHORTMAKER_APP に npm run dist で作ったアプリの実行ファイル（…/ShortMaker.app/Contents/MacOS/ShortMaker）を入れると、そちらを確かめる。
+  // そのときはアプリをテスト用の ShortMaker フォルダ（f.library）の中に複製して起動し、設定の場所より同じフォルダが使われるかも見る
   const packaged = process.env.SHORTMAKER_APP;
+  let executablePath = require("electron");
+  let configLibrary = f.library;
+  const appCopy = path.join(f.library, "ShortMaker.app");
+  fs.rmSync(appCopy, { recursive: true, force: true });
+  if (packaged) {
+    execFileSync("cp", ["-cR", path.resolve(packaged, "..", "..", ".."), appCopy]); // APFS の複製なのですぐ終わる
+    executablePath = path.join(appCopy, "Contents", "MacOS", "ShortMaker");
+    configLibrary = path.join(userData, "使わない場所");
+  }
+  fs.writeFileSync(path.join(userData, "config.json"), JSON.stringify({ voicevoxUrl: vv.url, libraryDir: configLibrary, apiKeyPlain: "sk-test" }));
+
   const app = await electron.launch({
-    executablePath: packaged || require("electron"),
+    executablePath,
     // --use-mock-keychain: 本物のキーチェーンを使わない（書き出したアプリは署名が違うので、使うと macOS の確認が出て止まる）
     args: ["--no-sandbox", "--use-mock-keychain", ...(packaged ? [] : [path.join(__dirname, "..")])],
     env: { ...process.env, SHORTMAKER_USER_DATA: userData, ANTHROPIC_BASE_URL: cl.url, SHORTMAKER_GEMINI_BASE: cl.url + "/gemini/v1beta" },
@@ -117,7 +127,11 @@ async function saveSettings(page) {
   let page = null;
   try {
     await app.evaluate(({ dialog }, files) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
+      globalThis.dialogDefaultPaths = [];
+      dialog.showOpenDialog = async (win, opts) => {
+        globalThis.dialogDefaultPaths.push((opts || win || {}).defaultPath);
+        return { canceled: false, filePaths: files };
+      };
     }, [f.landscape, f.portrait, f.photo]);
     page = await app.firstWindow();
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -131,6 +145,8 @@ async function saveSettings(page) {
     await page.click("#btn-cut-count");
     await page.click("text=素材をまとめて選ぶ…");
     await page.waitForSelector(".cut .filename:has-text('photo.jpg')");
+    assert.ok(fs.statSync(path.join(f.library, "素材")).isDirectory(), "素材フォルダができている");
+    assert.deepStrictEqual(await app.evaluate(() => globalThis.dialogDefaultPaths), [path.join(f.library, "素材")], "素材を選ぶ画面は 素材 フォルダから開く");
     await page.waitForTimeout(500);
     await shot("1-cuts");
 
@@ -142,6 +158,8 @@ async function saveSettings(page) {
 
     // 設定：AI を Gemini に切り替える（Claude のキーは前の形式から引き継がれている）
     await openSettings(page);
+    assert.strictEqual(await page.inputValue("#set-lib"), f.library);
+    assert.strictEqual(await page.isDisabled("#set-lib"), Boolean(packaged), "アプリと同じフォルダを使っているときは変えられない");
     assert.strictEqual(await page.inputValue("#set-ai"), "claude");
     assert.ok(await page.isVisible("text=保存したキーを削除"), "前の形式のキーが Claude のキーとして引き継がれている");
     await page.selectOption("#set-ai", "gemini");
@@ -199,6 +217,8 @@ async function saveSettings(page) {
 
     const p1 = JSON.parse(fs.readFileSync(path.join(userData, "project.json"), "utf8"));
     assert.ok(p1.lastOutput && fs.existsSync(p1.lastOutput), "動画ができている");
+    assert.strictEqual(path.dirname(p1.lastOutput), path.join(f.library, "output"));
+    if (packaged) assert.ok(!fs.existsSync(configLibrary), "設定に残っている別の場所は使わない");
     assert.strictEqual(p1.cuts[2].telopStyle.startsWith("custom:"), true);
     await checkVideo(p1.lastOutput, "first");
 
@@ -278,6 +298,7 @@ async function saveSettings(page) {
     throw e;
   } finally {
     await app.close().catch(() => {});
+    fs.rmSync(appCopy, { recursive: true, force: true });
     await vv.close();
     cl.server.close();
     if (errors.length) console.error("console errors:", errors);

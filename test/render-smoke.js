@@ -44,6 +44,26 @@ const fixtures = require("./fixtures.js");
   await assert.rejects(render.probe(ffmpeg, path.join(out, "無いファイル.mp4")), /読めませんでした/);
   console.log("OK ffmpeg だけで素材を調べる（ffprobe と同じ結果）");
 
+  // ShortMaker フォルダ：素材 フォルダができるか。フォルダごと移動したとき、プロジェクトのパスを新しい場所に付け替えるか
+  const library = require("../src/main/library.js");
+  const oldLib = path.join(out, "移動前");
+  const newLib = path.join(out, "移動後");
+  for (const d of [oldLib, newLib]) fs.rmSync(d, { recursive: true, force: true });
+  library.ensureDirs(newLib);
+  for (const d of ["素材", "bgm", "se", "output"]) assert.ok(fs.statSync(path.join(newLib, d)).isDirectory(), d);
+  fs.writeFileSync(path.join(newLib, "素材", "a.mp4"), "");
+  fs.writeFileSync(path.join(newLib, "bgm", "曲.mp3"), "");
+  const before = {
+    cuts: [{ media: { file: path.join(oldLib, "素材", "a.mp4") } }, { media: { file: f.photo } }, { media: { file: path.join(oldLib, "素材", "無い.mp4") } }],
+    bgm: { file: path.join(oldLib, "bgm", "曲.mp3"), volume: 0.3 },
+  };
+  const after = library.relocate(before, oldLib, newLib);
+  assert.strictEqual(after.cuts[0].media.file, path.join(newLib, "素材", "a.mp4"));
+  assert.strictEqual(after.cuts[1].media.file, f.photo, "フォルダの外のものはそのまま");
+  assert.strictEqual(after.cuts[2].media.file, before.cuts[2].media.file, "移動先に無いものはそのまま");
+  assert.deepStrictEqual(after.bgm, { file: path.join(newLib, "bgm", "曲.mp3"), volume: 0.3 });
+  console.log("OK ShortMaker フォルダ（素材フォルダ・移動したときのパスの付け替え）");
+
   // 声の一覧：talk と streaming_talk（VOICEVOX 0.26〜）は入れ、歌唱用は除く
   const voiceIds = (await require("../src/main/voicevox.js").listVoices(vv.url)).map((v) => v.id);
   assert.deepStrictEqual(voiceIds, [1, 2, 3, 4, 0]);

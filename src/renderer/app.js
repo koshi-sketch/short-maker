@@ -329,6 +329,7 @@ function viewCuts() {
       h("button", { class: "primary", onclick: apply, id: "btn-cut-count" }, "この数にする"),
       h("div", { class: "spacer" }),
       h("button", { onclick: pickMany, disabled: !p.cuts.length }, "素材をまとめて選ぶ…"),
+      h("button", { class: "ghost", onclick: () => api.library.open("media"), title: (state.library.dirs || {}).media || "" }, "素材フォルダを開く"),
     ),
     p.cuts.length ? h("p", { class: "muted small" }, "「まとめて選ぶ」と、素材のないカットに選んだ順で入ります。") : null,
     p.cuts.map((c, i) => cutRow(c, i)),
@@ -745,7 +746,7 @@ function viewGenerate() {
     "div",
     {},
     h("h2", {}, "7. 生成"),
-    h("p", { class: "lead" }, "ここまでの設定で動画を作ります。できた動画は素材フォルダの output に保存され、次の「レビューと修正」で確認できます。"),
+    h("p", { class: "lead" }, "ここまでの設定で動画を作ります。できた動画は ShortMaker フォルダの output に保存され、次の「レビューと修正」で確認できます。"),
     h(
       "div",
       { class: "box" },
@@ -952,8 +953,8 @@ function openAuto() {
   const notes = [
     `素材から取り出した静止画を ${aiName()} に送り、映っているものを見てカット割り・テロップ・ナレーション・BGM・効果音を決めます。`,
     lib.bgm.length || lib.se.length
-      ? `素材フォルダの BGM ${lib.bgm.length} 曲・効果音 ${lib.se.length} 個から選びます（曲は名前で雰囲気を判断します）。`
-      : "素材フォルダの bgm・se が空なので、BGM と効果音なしで作ります（入れておくと AI が選びます）。",
+      ? `bgm・se フォルダの BGM ${lib.bgm.length} 曲・効果音 ${lib.se.length} 個から選びます（曲は名前で雰囲気を判断します）。`
+      : "bgm・se フォルダが空なので、BGM と効果音なしで作ります（入れておくと AI が選びます）。",
     state.voicevox.ok ? "ナレーションは VOICEVOX で読み上げます。" : "VOICEVOX につながっていないので、ナレーションなしで作ります。",
     "できた動画は「8. レビューと修正」で確認でき、文章で直せます。今の内容は置き換わります（「設定を1つ前に戻す」で戻せます）。",
   ];
@@ -1006,7 +1007,13 @@ function openAuto() {
       { class: "dialog" },
       h("h2", {}, "おまかせで作る"),
       h("div", { class: "field" }, h("label", { for: "auto-request" }, "作りたい動画"), request),
-      h("div", { class: "field" }, h("label", {}, "素材"), pick, files),
+      h(
+        "div",
+        { class: "field" },
+        h("label", {}, "素材"),
+        h("div", { class: "row" }, pick, h("button", { class: "ghost", onclick: () => api.library.open("media") }, "素材フォルダを開く")),
+        files,
+      ),
       h("ul", { class: "muted small", style: { paddingLeft: "18px", lineHeight: "1.7" } }, notes.map((n) => h("li", {}, n))),
       log,
       h("div", { class: "row", style: { marginTop: "12px" } }, h("div", { class: "spacer" }), cancelBtn, runBtn),
@@ -1100,7 +1107,7 @@ async function openSettings() {
   renderAi();
 
   const vv = h("input", { type: "text", value: s.voicevoxUrl, id: "set-vv" });
-  const lib = h("input", { type: "text", value: s.libraryDir, id: "set-lib" });
+  const lib = h("input", { type: "text", value: s.libraryDir, id: "set-lib", disabled: Boolean(s.portable) });
   const ff = h("input", { type: "text", value: s.ffmpegPath, placeholder: "空なら同梱の ffmpeg を使う", id: "set-ff" });
   modal.replaceChildren(
     h(
@@ -1111,7 +1118,14 @@ async function openSettings() {
       aiBox,
       h("hr", {}),
       h("div", { class: "field" }, h("label", {}, "VOICEVOX の URL"), vv),
-      h("div", { class: "field" }, h("label", {}, "素材フォルダ（bgm・se・output が入る）"), h("div", { class: "row" }, lib, h("button", { class: "small", onclick: async () => { const d = await api.library.pickDir(); if (d) lib.value = d; } }, "選ぶ…"))),
+      h(
+        "div",
+        { class: "field" },
+        h("label", {}, "ShortMaker フォルダ（素材・bgm・se・output が入る）"),
+        s.portable
+          ? [h("div", { class: "row" }, lib), h("div", { class: "muted small" }, "ShortMaker.app と同じフォルダを使っています。アプリとフォルダをまとめて移動・コピーできます。")]
+          : h("div", { class: "row" }, lib, h("button", { class: "small", onclick: async () => { const d = await api.library.pickDir(); if (d) lib.value = d; } }, "選ぶ…")),
+      ),
       h("div", { class: "field" }, h("label", {}, "ffmpeg の場所（ふつうは空のまま）"), ff),
       h(
         "div",
@@ -1152,7 +1166,7 @@ async function loadLibrary() {
   try {
     state.library = await api.library.list();
   } catch (e) {
-    toast("素材フォルダを読めません: " + e.message, true);
+    toast("ShortMaker フォルダを読めません: " + e.message, true);
   }
 }
 

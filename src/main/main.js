@@ -40,10 +40,39 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  library.ensureDirs(config.getPublic().libraryDir);
+  const libraryDir = config.getPublic().libraryDir;
+  library.ensureDirs(libraryDir);
+  followMovedLibrary(libraryDir);
   createWindow();
+  if (config.translocated()) warnTranslocated(libraryDir);
 });
 app.on("window-all-closed", () => app.quit());
+
+/** ShortMaker フォルダごと移動・コピーしたとき、前回のプロジェクトにある素材・BGM・効果音のパスを新しい場所に付け替える */
+function followMovedLibrary(now) {
+  const before = config.swapLastLibraryDir(now);
+  if (!before || before === now) return;
+  let project;
+  try {
+    project = JSON.parse(fs.readFileSync(projectFile(), "utf8"));
+  } catch {
+    return;
+  }
+  const moved = library.relocate(project, before, now);
+  if (JSON.stringify(moved) !== JSON.stringify(project)) fs.writeFileSync(projectFile(), JSON.stringify(moved, null, 1));
+}
+
+/** ダウンロードしたアプリを初めて開くと、macOS がアプリだけを仮の場所に移して起動することがあり、同じフォルダの bgm などが見えない */
+function warnTranslocated(libraryDir) {
+  dialog.showMessageBox(win, {
+    type: "warning",
+    message: "ShortMaker フォルダの bgm・se・素材・output を使えません",
+    detail:
+      "ダウンロードしたアプリを初めて開いたときの macOS の保護機能で、アプリだけが仮の場所から開かれています。\n\n" +
+      "直し方：ShortMaker を終了して、Finder で ShortMaker.app をいったんデスクトップに移し、元の ShortMaker フォルダに戻してから開き直してください。\n\n" +
+      `いまは代わりに ${libraryDir} を使っています。`,
+  });
+}
 
 // ── 小さな道具 ─────────────────────────────────────────
 
@@ -64,6 +93,11 @@ function send(channel, payload) {
 function settings() {
   const s = config.getPublic();
   return { ...s, outputDir: path.join(s.libraryDir, "output") };
+}
+
+/** 動画・写真を入れておくフォルダ（素材を選ぶ画面が最初に開く） */
+function mediaDir() {
+  return path.join(config.getPublic().libraryDir, library.SUBDIRS.media);
 }
 
 function projectFile() {
@@ -93,6 +127,7 @@ handle("library:pickDir", async () => {
 handle("media:pick", async (opts = {}) => {
   const r = await dialog.showOpenDialog(win, {
     title: "素材を選ぶ",
+    defaultPath: mediaDir(),
     properties: ["openFile", ...(opts.multi ? ["multiSelections"] : [])],
     filters: [
       { name: "動画・写真", extensions: ["mp4", "mov", "m4v", "avi", "mkv", "webm", ...render.IMAGE_EXT.map((e) => e.slice(1))] },
@@ -143,6 +178,7 @@ handle("ai:revise", (args) => {
 handle("auto:pick", async () => {
   const r = await dialog.showOpenDialog(win, {
     title: "素材を選ぶ（ファイルかフォルダ。複数選べます）",
+    defaultPath: mediaDir(),
     properties: ["openFile", "openDirectory", "multiSelections"],
     filters: [
       { name: "動画・写真", extensions: [...auto.VIDEO_EXT, ...render.IMAGE_EXT].map((e) => e.slice(1)) },

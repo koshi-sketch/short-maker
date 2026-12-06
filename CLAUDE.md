@@ -6,7 +6,7 @@
 ## 流れ（8 ステップ）
 
 1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 10 種 + 文章で指示して AI が作る）
-→ 4 BGM（素材フォルダの bgm/）→ 5 効果音（se/、カットごと）→ 6 ナレーション（VOICEVOX、カットごとに別の文）
+→ 4 BGM（ShortMaker フォルダの bgm/）→ 5 効果音（se/、カットごと）→ 6 ナレーション（VOICEVOX、カットごとに別の文）
 → 7 生成 → 8 レビューと修正（文章で指示 → AI が設定を書き換えて作り直す）
 
 カットの長さは「自動」ならナレーションの長さに合わせる（手動で秒数指定も可）。
@@ -19,6 +19,10 @@
 - `src/main/main.js` … IPC（`ipcMain.handle` は `{ok, value|error}` を返す）。`SHORTMAKER_USER_DATA` で保存先を変えられる
 - `src/main/preload.js` … `window.api`（contextIsolation・sandbox 有効）
 - `src/main/config.js` … 設定。API キーは AI ごとに safeStorage で暗号化（`apiKeys`）。旧形式 `apiKeyEnc/apiKeyPlain` は Claude のキーとして引き継ぐ
+  - `portableDir()`：書き出したアプリが bgm・se のあるフォルダの中にあれば、そこを ShortMaker フォルダにする（設定の `libraryDir` より優先、設定画面では変えられない）
+  - `lastLibraryDir`：前回の ShortMaker フォルダ。変わっていたら main.js がプロジェクト内のパスを `library.relocate` で新しい場所に付け替える
+  - App Translocation（ダウンロードしたアプリを macOS が仮の場所で開く）だと同じフォルダが見えないので、起動時に直し方を出す
+- `src/main/library.js` … ShortMaker フォルダ（`素材/`・`bgm/`・`se/`・`output/`）。素材を選ぶ画面は `素材/` から開く
 - `src/main/render.js` … Electron に依存しない書き出し。`plan`（素材の情報取得・ナレーション合成・長さ決め）→ 画面側がテロップのコマを PNG で書く → `compose`
   - ffmpeg は 2 回に分ける：音（ナレーション・BGM のダッキング・効果音・元の音 → mix.wav）→ 映像（切り出し + テロップ重ね + mix.wav → mp4）
   - 1 つのグラフにまとめると ffmpeg 7 で時々止まったため分けた。45 秒進まなければ止めて 1 回だけやり直す
@@ -35,7 +39,7 @@
 - `src/main/auto.js` … おまかせの下ごしらえ（Electron に依存しない）。`collect`（ファイル・フォルダ → 動画と写真）、`describe`（長さ・音の有無と静止画）
 - `src/main/voicevox.js` … VOICEVOX の HTTP API（既定 `http://127.0.0.1:50021`）
 - `src/renderer/app.js` … 画面（ライブラリなしの素の DOM。`h()` で組み立てる）
-- `scripts/dist.js` … `npm run dist` でほかの Mac にコピーする `ShortMaker.app` と zip を `dist/` に作る（@electron/packager → アドホック署名 → ditto）。
+- `scripts/dist.js` … `npm run dist` で `dist/ShortMaker/`（ShortMaker.app と空の 素材・bgm・se・output）と、その zip を作る（@electron/packager → アドホック署名 → ditto）。
   ffmpeg-static は asar の外に出し、ffprobe-static は入れない。electron と @electron/packager は devDependencies
 
 ## テスト
@@ -75,5 +79,9 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
 - ほかの Mac にコピーできるようにした（2026-12-06）：`npm run dist` → `dist/ShortMaker-mac-arm64.zip`（約 135MB、Apple シリコン用）。
   書き出したアプリで、同梱の ffmpeg だけで素材を調べる設定（`SHORTMAKER_FFPROBE` に同梱の ffmpeg）にして `npm test`（1〜8 とおまかせ）が通る。
   ffmpeg で調べた結果は実物の iPhone 動画 5 本（HDR 判定を含む）で ffprobe と同じ。mp3 の長さだけ ffmpeg の版の違いで 0.05 秒ほどずれる
-  - まだほかの Mac では起動していない。API キー（キーチェーン）・VOICEVOX・bgm/se はその Mac で用意する（README の「ほかの Mac で使う」）
+  - まだほかの Mac では起動していない。API キー（キーチェーン）・VOICEVOX はその Mac で用意する（README の「アプリとフォルダをまとめる・ほかの Mac で使う」）
+- アプリとフォルダをまとめて移動できるようにした（2026-12-07）：ShortMaker.app を ShortMaker フォルダに入れると、そのフォルダを使う。`素材/` フォルダを追加。
+  `npm test` を書き出したアプリで回すと、アプリをテスト用の ShortMaker フォルダに複製して起動し、設定の場所より同じフォルダが使われることも確かめる
+  - この Mac の `~/Documents/ShortMaker/` に ShortMaker.app を入れた。開発版（`npm start`）も同じ `~/Documents/ShortMaker/` を使う
+  - App Translocation の直し方（アプリだけ Finder で出し入れ）は実際には試していない
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

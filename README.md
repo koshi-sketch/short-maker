@@ -6,7 +6,7 @@
 1. カット — カット数を決めて、カットごとに動画か写真を選ぶ
 2. テロップ文言 — カットごとに文字を入れる
 3. テロップの出方 — 10 種類から選ぶ。合うものがなければ文章で指示すると AI が作る
-4. BGM — 素材フォルダの `bgm/` に入れた曲から選ぶ
+4. BGM — ShortMaker フォルダの `bgm/` に入れた曲から選ぶ
 5. 効果音 — カットごとに、`se/` に入れた音から選ぶ
 6. ナレーション — VOICEVOX の声を選び、カットごとに読み上げる文を入れる
 7. 生成
@@ -47,21 +47,28 @@ ant auth login        # または API キーをアプリの「設定」に入れ
 
 ## 起動
 
+`ShortMaker` フォルダの中の **ShortMaker.app** をダブルクリックします（作り方は下の「アプリとフォルダをまとめる」）。
+開発中は次のようにも起動できます。
+
 ```sh
 cd ~/Developer/short-maker
 npm start
 ```
 
-最初の起動で `~/Documents/ShortMaker/` ができます。
+## ShortMaker フォルダ
 
 | フォルダ | 中身 |
 |---|---|
+| `素材/` | 動画・写真を入れる。素材を選ぶ画面が最初にここを開く |
 | `bgm/` | BGM にする曲（mp3・wav・m4a など）を入れる |
 | `se/` | 効果音を入れる |
 | `output/` | できた動画が保存される |
 
-ファイル名がそのままアプリの一覧に出ます。サブフォルダで分けてもかまいません。
-場所はアプリの「設定」で変えられます。
+BGM・効果音はファイル名がそのままアプリの一覧に出ます（おまかせでは AI が名前で雰囲気を判断します）。サブフォルダで分けてもかまいません。
+
+- **ShortMaker.app がこのフォルダの中にあるとき**は、アプリと同じフォルダを使います。フォルダごと好きな場所に移動・コピーしてかまいません。
+  移動したあとも、前回の作業の素材・BGM・効果音は新しい場所から読み直します
+- `npm start` やほかの場所に置いたアプリでは `~/Documents/ShortMaker/` を使います（「設定」で変えられます）
 
 ## おまかせ（全自動）
 
@@ -72,7 +79,7 @@ npm start
 2. AI が静止画を見て、カット割り（使う素材・順番・どこから何秒）、テロップの文と出方、ナレーション、声、BGM、効果音を決める
 3. そのまま動画を書き出し、「8. レビューと修正」で開く。直したいところは文章で頼める
 
-- BGM と効果音は、素材フォルダの `bgm/`・`se/` に入っているものから選びます（曲は名前で雰囲気を判断するので、わかりやすい名前にしておくと合いやすい）。空なら BGM・効果音なしで作ります
+- BGM と効果音は、ShortMaker フォルダの `bgm/`・`se/` に入っているものから選びます（曲は名前で雰囲気を判断するので、わかりやすい名前にしておくと合いやすい）。空なら BGM・効果音なしで作ります
 - VOICEVOX につながっていなければ、ナレーションなしで作ります
 - 今の内容は置き換わります（「設定を1つ前に戻す」で戻せます）。前に作ったテロップの出方は引き継ぎます
 - OpenAI 互換の接続先（Ollama など）で使うときは、画像を読めるモデルを選んでください
@@ -100,17 +107,21 @@ npm install
 npm start
 ```
 
-## ほかの Mac で使う
+## アプリとフォルダをまとめる・ほかの Mac で使う
 
-### A. アプリをコピーする（使うだけならこちら。Node.js も Homebrew も要らない）
+### A. ShortMaker フォルダごとコピーする（使うだけならこちら。Node.js も Homebrew も要らない）
 
-1. この Mac で `npm run dist` を実行する → `dist/ShortMaker-mac-arm64.zip`（約 135MB）ができる
-2. zip をほかの Mac に送る（AirDrop・USB メモリ・iCloud Drive など）→ ダブルクリックで開いて、`ShortMaker.app` を「アプリケーション」フォルダに入れる
-3. 最初の 1 回だけ：ダブルクリックすると「開けません」と出る（Apple の公証を受けていない自作アプリのため）。
+1. この Mac で `npm run dist` を実行する → `dist/ShortMaker/`（ShortMaker.app と空の 素材・bgm・se・output）と、それをまとめた `dist/ShortMaker-mac-arm64.zip`（約 135MB）ができる
+2. この Mac で使うなら、`dist/ShortMaker/ShortMaker.app` を今の ShortMaker フォルダ（`~/Documents/ShortMaker/`）に入れる。
+   ほかの Mac には、使っている ShortMaker フォルダを丸ごと（または zip を）送る（USB メモリ・AirDrop など）
+3. 送った先では、フォルダを好きな場所に置いて ShortMaker.app を開く。最初の 1 回は「開けません」と出る（Apple の公証を受けていない自作アプリのため）。
    「完了」を押して、**システム設定 → プライバシーとセキュリティ** の下の方にある「“ShortMaker”はブロックされました」の **「このまま開く」** を押す
+4. 「ShortMaker フォルダの bgm・se・素材・output を使えません」と出たら、macOS がダウンロードしたアプリだけを仮の場所で開いている。
+   ShortMaker を終了し、Finder で ShortMaker.app をいったんデスクトップに移して、元のフォルダに戻してから開き直す
+   （ターミナルで `xattr -dr com.apple.quarantine` のあとに ShortMaker フォルダをドラッグして実行してもよい。3 の確認も出なくなる）
 
 - 作れるのは、`npm run dist` を実行した Mac と同じ種類（Apple シリコン）向けだけ。Intel の Mac では B の方法で
-- 新しい版にするときは、この Mac で `git pull` → `npm run dist` をして、もう一度コピーする。
+- 新しい版にするときは、この Mac で `git pull` → `npm run dist` をして、**ShortMaker.app だけ**入れ替える（素材・bgm・se・output はそのまま）。
   そのあと最初に起動したときにキーチェーンの確認が出たら、Mac のログインパスワードを入れて「常に許可」を押す（版ごとに署名が変わるため）
 
 ### B. 開発の環境ごと用意する（その Mac でも Claude Code で手を入れるなら）
@@ -121,8 +132,7 @@ npm start
 
 - **API キー**：「設定」で入れ直す（キーはその Mac のキーチェーンで暗号化して保存しているので、コピーされない）
 - **VOICEVOX**：入れて起動しておく
-- **BGM・効果音**：`~/Documents/ShortMaker/` の `bgm/`・`se/` をコピーする。
-  両方の Mac で「設定」の素材フォルダを iCloud Drive の中のフォルダにしておけば、コピーしなくても同じものが使える
+- **素材・BGM・効果音**：A なら ShortMaker フォルダに入っている。B なら `~/Documents/ShortMaker/` をコピーする
 
 ## メモ
 
@@ -137,12 +147,13 @@ npm start
 ## 開発用のテスト
 
 ```sh
-npm run test:render                # 書き出しだけ（音の組み合わせ 5 通りと、ffprobe なしで ffmpeg だけで調べる場合）
+npm run test:render                # 書き出し（音の組み合わせ 5 通り・ffprobe なし）と、ShortMaker フォルダのパスの付け替え
 node test/ai-mock.js               # AI の呼び出し 4 種類（偽の API サーバーで確認）
 npm i --no-save playwright && npm test   # アプリを起動して 1〜8 を画面から操作（Linux では xvfb-run -a npm test）
 
-# npm run dist で作ったアプリを確かめる（ffprobe の無い Mac と同じく、同梱の ffmpeg で素材を調べる）
-A=dist/ShortMaker-darwin-arm64/ShortMaker.app/Contents
+# npm run dist で作ったアプリを確かめる。テスト用の ShortMaker フォルダに複製して起動し、
+# ffprobe の無い Mac と同じく、同梱の ffmpeg で素材を調べる
+A=dist/ShortMaker/ShortMaker.app/Contents
 SHORTMAKER_APP=$PWD/$A/MacOS/ShortMaker SHORTMAKER_FFPROBE=$PWD/$A/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg npm test
 ```
 
