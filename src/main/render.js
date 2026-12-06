@@ -573,5 +573,6 @@ module.exports = {
   compose,
   cancel,
   resolveStyle,
+  heicToJpeg,
   IMAGE_EXT,
 };

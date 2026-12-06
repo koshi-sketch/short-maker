@@ -15,16 +15,33 @@ function authHeaders(apiKey) {
 
 // ── OpenAI（Responses API） ─────────────────────────────
 
-async function askOpenAI(cfg, { system, user, schema, schemaName }) {
+function dataUrl(img) {
+  return `data:${img.mime};base64,${img.base64}`;
+}
+
+/** Responses API の input。画像があれば、ラベルの文と画像を交互に並べ、最後に本文を置く */
+function responsesInput(user, images) {
+  if (!images || !images.length) return user;
+  return [{
+    role: "user",
+    content: [
+      ...images.flatMap((img) => [{ type: "input_text", text: img.label }, { type: "input_image", image_url: dataUrl(img), detail: "low" }]),
+      { type: "input_text", text: user },
+    ],
+  }];
+}
+
+async function askOpenAI(cfg, { system, user, schema, schemaName, images }) {
   if (!cfg.apiKey) throw new AiError("ChatGPT（OpenAI）の API キーが設定されていません。「設定」で入れてください");
   if (!cfg.model) throw new AiError("ChatGPT（OpenAI）のモデルが選ばれていません。「設定」で選んでください");
   const url = `${OPENAI_BASE}/responses`;
+  const input = responsesInput(user, images);
   let res;
   try {
     res = await postJSON("ChatGPT", url, authHeaders(cfg.apiKey), {
       model: cfg.model,
       instructions: system,
-      input: user,
+      input,
       text: { format: { type: "json_schema", name: schemaName || "result", schema, strict: true } },
     });
   } catch (e) {
@@ -33,7 +50,7 @@ async function askOpenAI(cfg, { system, user, schema, schemaName }) {
     res = await postJSON("ChatGPT", url, authHeaders(cfg.apiKey), {
       model: cfg.model,
       instructions: schemaHint(system, schema),
-      input: user,
+      input,
       text: { format: { type: "json_object" } },
     });
   }
@@ -55,13 +72,17 @@ async function askOpenAI(cfg, { system, user, schema, schemaName }) {
 
 // ── OpenAI 互換（Chat Completions） ─────────────────────
 
-async function askCompatible(cfg, { system, user, schema, schemaName }) {
+async function askCompatible(cfg, { system, user, schema, schemaName, images }) {
   const base = trimBase(cfg.baseUrl);
   if (!base) throw new AiError("OpenAI 互換の接続先 URL が設定されていません。「設定」で入れてください");
   if (!cfg.model) throw new AiError("OpenAI 互換の接続先のモデルが選ばれていません。「設定」で選んでください");
+  // 画像があれば、ラベルの文と画像を交互に並べ、最後に本文を置く（画像を読めるモデルが必要）
+  const userContent = images && images.length
+    ? [...images.flatMap((img) => [{ type: "text", text: img.label }, { type: "image_url", image_url: { url: dataUrl(img) } }]), { type: "text", text: user }]
+    : user;
   const messages = [
     { role: "system", content: system },
-    { role: "user", content: user },
+    { role: "user", content: userContent },
   ];
   // 構造化出力 → JSON モード → 指示だけ、の順に試す（接続先によって対応がまちまちなため）
   const formats = [

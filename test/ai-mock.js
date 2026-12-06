@@ -24,8 +24,28 @@ const REVISE_REPLY = {
   newStyles: [{ key: "big", name: "でっかく", spec: { ...TelopFX.PRESETS[1].spec, style: { ...TelopFX.PRESETS[1].spec.style, fontScale: 1.8 } } }],
 };
 
-// どちらを返すかは、送られてきたスキーマの中身で決める
+// おまかせ（全自動）の返答。素材は 0: 横の動画（6 秒・音あり）, 1: 縦の動画（1.5 秒・音なし）, 2: 写真
+const AUTO_REPLY = {
+  summary: "・横の動画で始めて、写真で締めました",
+  cuts: [
+    { material: 0, trimStart: 1, telopText: "はじまり", telopStyle: "pop", narrationText: "はじめます", voiceId: null, se: "ポン", seOffset: 0.2, durationMode: "auto", duration: 3, keepAudio: true, audioVolume: 0.5 },
+    { material: 0, trimStart: 99, telopText: "つづき", telopStyle: "new:big", narrationText: "", voiceId: 3, se: null, seOffset: 0, durationMode: "auto", duration: 2, keepAudio: false, audioVolume: 1 },
+    { material: 9, trimStart: 0, telopText: "無い素材", telopStyle: "pop", narrationText: "", voiceId: null, se: null, seOffset: 0, durationMode: "manual", duration: 2, keepAudio: false, audioVolume: 1 },
+    { material: 1, trimStart: 0, telopText: "縦", telopStyle: "fade", narrationText: "", voiceId: null, se: null, seOffset: 0, durationMode: "manual", duration: 1.5, keepAudio: true, audioVolume: 1 },
+    { material: 2, trimStart: 5, telopText: "写真", telopStyle: "fade", narrationText: "写真です", voiceId: 99, se: null, seOffset: 0, durationMode: "auto", duration: 3, keepAudio: true, audioVolume: 1 },
+  ],
+  bgm: "x",
+  bgmVolume: 0.2,
+  voiceId: 2,
+  narrationSpeed: 1.1,
+  seVolume: 0.7,
+  newStyles: [{ key: "big", name: "でっかく", spec: { ...TelopFX.PRESETS[1].spec, style: { ...TelopFX.PRESETS[1].spec.style, fontScale: 1.8 } } }],
+};
+
+// どれを返すかは、送られてきたスキーマの中身で決める（"material": は画像の base64 には現れない。
+// スキーマが文章の中に入るときは \"material\": になる）
 function replyFor(bodyText) {
+  if (/\\?"material\\?":/.test(bodyText)) return AUTO_REPLY;
   return /newStyles/.test(bodyText) ? REVISE_REPLY : STYLE_REPLY;
 }
 
@@ -282,6 +302,103 @@ async function rejects(promise, re, who) {
       await rejects(tasks.makeTelopStyle({ ...cfg, baseUrl: "" }, { instruction: "x", sampleText: "x" }), /接続先 URL が設定されていません/, "互換の URL なし");
       await rejects(tasks.makeTelopStyle({ ...cfg, baseUrl: "http://127.0.0.1:1/v1" }, { instruction: "x", sampleText: "x" }), /につながりません/, "互換の接続先なし");
       console.log("OK: OpenAI 互換");
+    }
+
+    // ── おまかせ（全自動）：素材集め → 静止画 → 4 種類の AI に画像付きで頼む → プロジェクトを組み立てる ──
+    {
+      const fs = require("fs");
+      const os = require("os");
+      const path = require("path");
+      const auto = require("../src/main/auto.js");
+      const f = require("./fixtures.js").make(path.join(__dirname, ".out"));
+
+      // フォルダを選んだら、中の動画・写真を名前順に（隠しファイル・動画でも写真でもないものは除く。サブフォルダも見る）
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shortmaker-collect-"));
+      fs.mkdirSync(path.join(dir, "sub"));
+      for (const [src, name] of [[f.landscape, "a2.mp4"], [f.photo, "a10.jpg"], [f.photo, "sub/c.JPG"], [f.photo, ".hidden.jpg"], [f.bgm, "music.mp3"]]) fs.copyFileSync(src, path.join(dir, name));
+      fs.writeFileSync(path.join(dir, "memo.txt"), "x");
+      assert.deepStrictEqual(auto.collect([dir, f.photo, path.join(dir, "a2.mp4")]).map((p) => path.relative(dir, p)), ["a2.mp4", "a10.jpg", "sub/c.JPG", path.relative(dir, f.photo)]);
+      fs.rmSync(dir, { recursive: true, force: true });
+
+      const materials = await auto.describe([f.landscape, f.portrait, f.photo]);
+      assert.deepStrictEqual(materials.map((x) => x.thumbs.length), [6, 1, 1], "長い動画は 6 枚、2 秒未満の動画と写真は 1 枚");
+      assert.deepStrictEqual(materials.map((x) => x.hasAudio), [true, false, false]);
+      assert.ok(materials[0].thumbs.every((t, i, a) => i === 0 || a[i - 1].t < t.t), "時間順");
+      const jpeg = (b64) => { const b = Buffer.from(b64, "base64"); return b[0] === 0xff && b[1] === 0xd8; };
+      assert.ok(materials.every((x) => x.thumbs.every((t) => jpeg(t.base64))), "静止画は JPEG");
+      const landDur = materials[0].duration;
+
+      const oldStyle = { id: "old", name: "前の出方", spec: TelopFX.PRESETS[2].spec };
+      const args = { request: "テスト用の紹介動画", materials, catalog, customStyles: [oldStyle] };
+      const checkAuto = (r, who) => {
+        const p = r.project;
+        assert.match(r.summary, /写真で締め/, who);
+        assert.strictEqual(p.cuts.length, 4, `${who}: 無い素材を指したカットは捨てる`);
+        assert.deepStrictEqual(p.cuts.map((c) => c.media.file), [f.landscape, f.landscape, f.portrait, f.photo], who);
+        const [c0, c1, c2, c3] = p.cuts;
+        assert.strictEqual(c0.trimStart, 1, who);
+        assert.strictEqual(c0.keepAudio, true, who);
+        assert.strictEqual(c0.audioVolume, 0.5, who);
+        assert.deepStrictEqual(c0.se, { file: "/se/pon.wav", offset: 0.2 }, who);
+        assert.strictEqual(c0.durationMode, "auto", who);
+        assert.strictEqual(c1.durationMode, "manual", `${who}: ナレーションが無いカットは秒数指定`);
+        assert.ok(Math.abs(c1.trimStart - (landDur - 2)) < 0.01, `${who}: カットの長さが素材に収まるよう開始位置を丸める（${c1.trimStart}）`);
+        assert.strictEqual(c1.voiceId, 3, who);
+        assert.strictEqual(c2.keepAudio, false, `${who}: 音の無い素材は元の音を使わない`);
+        assert.strictEqual(c3.trimStart, 0, `${who}: 写真は 0 から`);
+        assert.strictEqual(c3.keepAudio, false, who);
+        assert.strictEqual(c3.voiceId, null, `${who}: 一覧に無い声は使わない`);
+        assert.deepStrictEqual(p.customStyles.map((s) => s.name), ["前の出方", "でっかく"], `${who}: 前からの出方も引き継ぐ`);
+        assert.strictEqual(c1.telopStyle, "custom:" + p.customStyles[1].id, who);
+        assert.deepStrictEqual(p.bgm, { file: "/bgm/x.mp3", volume: 0.2 }, who);
+        assert.strictEqual(p.narration.voiceId, 2, who);
+        assert.strictEqual(p.narration.speed, 1.1, who);
+      };
+      const lastText = (s) => assert.match(s, /## 作りたい動画\nテスト用の紹介動画/);
+
+      let reqs = since();
+      checkAuto(await tasks.autoPlan({ provider: "claude", apiKey: "sk-test", model: "claude-opus-5-5" }, args), "おまかせ Claude");
+      const cc = reqs()[0].body.messages[0].content;
+      assert.strictEqual(cc.filter((b) => b.type === "image").length, 8);
+      assert.match(cc[0].text, /^素材 0（0\.\d秒あたり）$/);
+      assert.strictEqual(cc[1].source.media_type, "image/jpeg");
+      assert.ok(jpeg(cc[1].source.data));
+      lastText(cc[cc.length - 1].text);
+
+      reqs = since();
+      checkAuto(await tasks.autoPlan({ provider: "openai", apiKey: "sk-openai", model: "gpt-6" }, args), "おまかせ ChatGPT");
+      const ob = reqs()[0].body;
+      assert.strictEqual(ob.text.format.name, "auto_plan");
+      const oc = ob.input[0].content;
+      const oi = oc.filter((b) => b.type === "input_image");
+      assert.strictEqual(oi.length, 8);
+      assert.ok(oi[0].image_url.startsWith("data:image/jpeg;base64,") && oi[0].detail === "low");
+      lastText(oc[oc.length - 1].text);
+
+      reqs = since();
+      checkAuto(await tasks.autoPlan({ provider: "gemini", apiKey: "gm-key", model: "gemini-3.8-flash" }, args), "おまかせ Gemini");
+      const gp = reqs()[0].body.contents[0].parts;
+      assert.strictEqual(gp.filter((x) => x.inlineData).length, 8);
+      assert.strictEqual(gp[1].inlineData.mimeType, "image/jpeg");
+      lastText(gp[gp.length - 1].text);
+
+      reqs = since();
+      checkAuto(await tasks.autoPlan({ provider: "compatible", apiKey: null, model: "qwen3:14b", baseUrl: m.url + "/compat/v1" }, args), "おまかせ 互換");
+      const [, xb] = reqs();
+      const xc = xb.body.messages[1].content;
+      assert.strictEqual(xc.filter((b) => b.type === "image_url").length, 8, "JSON モードで試し直すときも画像を付ける");
+      lastText(xc[xc.length - 1].text);
+
+      // VOICEVOX につながっていなければ、ナレーションなし・秒数指定で作る
+      reqs = since();
+      const quiet = await tasks.autoPlan({ provider: "claude", apiKey: "sk-test", model: "claude-opus-5-5" }, { ...args, catalog: { ...catalog, voices: [] } });
+      assert.ok(quiet.project.cuts.every((c) => c.narrationText === "" && c.durationMode === "manual" && c.voiceId === null));
+      assert.strictEqual(quiet.project.narration.voiceId, null);
+      assert.match(reqs()[0].body.system, /VOICEVOX につながっていない/);
+
+      // 使える素材を 1 つも指さなかったら、わかるエラーにする
+      assert.throws(() => tasks.buildAutoProject({ cuts: [{ material: 7 }] }, materials, catalog, []), /カットを作れませんでした/);
+      console.log("OK: おまかせ（素材集め・静止画・4 種類の AI・組み立て）");
     }
 
     // ── 返答の取り出し・モデル選び ──

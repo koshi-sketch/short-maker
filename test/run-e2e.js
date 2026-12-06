@@ -20,6 +20,22 @@ const SHOTS = path.join(OUT, "shots");
 function mockAI() {
   const requests = [];
   const reply = (userText) => {
+    // おまかせ：素材 0（横の動画）で始めて、素材 2（写真）で締める
+    if (/## 作りたい動画/.test(userText)) {
+      return {
+        summary: "・おまかせ：横の動画で始めて、写真で締めました",
+        cuts: [
+          { material: 0, trimStart: 2, telopText: "おまかせで\n作りました", telopStyle: "pop", narrationText: "おまかせで作りました", voiceId: null, se: "ポン", seOffset: 0, durationMode: "auto", duration: 3, keepAudio: false, audioVolume: 1 },
+          { material: 2, trimStart: 0, telopText: "写真で締め", telopStyle: "new:shine", narrationText: "", voiceId: null, se: null, seOffset: 0, durationMode: "manual", duration: 2, keepAudio: false, audioVolume: 1 },
+        ],
+        bgm: "テスト曲",
+        bgmVolume: 0.2,
+        voiceId: 2,
+        narrationSpeed: 1,
+        seVolume: 0.8,
+        newStyles: [{ key: "shine", name: "きらっと", spec: TelopFX.PRESETS[1].spec }],
+      };
+    }
     const isRevise = /修正指示/.test(userText);
     return isRevise
       ? {
@@ -45,8 +61,12 @@ function mockAI() {
       const u = new URL(req.url, "http://x");
       res.setHeader("Content-Type", "application/json");
       if (u.pathname === "/v1/messages") {
-        requests.push({ provider: "claude", model: j.model });
-        const out = reply(j.messages[0].content);
+        // 画像付き（おまかせ）のときは content が配列になる
+        const content = j.messages[0].content;
+        const blocks = Array.isArray(content) ? content : [{ type: "text", text: content }];
+        const images = blocks.filter((b) => b.type === "image").length;
+        requests.push({ provider: "claude", model: j.model, ...(images ? { images } : {}) });
+        const out = reply(blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n"));
         return res.end(JSON.stringify({ id: "m", type: "message", role: "assistant", model: j.model, content: [{ type: "text", text: JSON.stringify(out) }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
       }
       if (u.pathname === "/gemini/v1beta/models") {
@@ -55,7 +75,7 @@ function mockAI() {
       const g = /^\/gemini\/v1beta\/models\/([^/:]+):generateContent$/.exec(u.pathname);
       if (g) {
         requests.push({ provider: "gemini", model: g[1], key: req.headers["x-goog-api-key"] });
-        const out = reply(j.contents[0].parts[0].text);
+        const out = reply(j.contents[0].parts.map((p) => p.text || "").join("\n"));
         return res.end(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: JSON.stringify(out) }] }, finishReason: "STOP" }] }));
       }
       res.statusCode = 404;
@@ -213,8 +233,39 @@ async function saveSettings(page) {
     checkVideo(p2.lastOutput, "revised");
     assert.deepStrictEqual(cl.requests.map((r) => r.provider), ["gemini", "claude"]);
     assert.strictEqual(cl.requests[1].model, "claude-opus-5-5");
+
+    // おまかせ（全自動）：作りたい動画と素材 → AI が構成 → 生成 → レビュー
+    await page.click("#btn-auto");
+    await page.fill("#auto-request", "テスト用の短い紹介動画。明るく");
+    await page.click("#btn-auto-pick");
+    await page.waitForSelector("#auto-files:has-text('photo.jpg')");
+    await shot("9-auto");
+    page.once("dialog", (d) => d.accept()); // 今の内容を置き換えてよいかの確認
+    await page.click("#btn-auto-run");
+    await page.waitForFunction((b) => {
+      const v = document.querySelector("#review-video");
+      return v && !decodeURIComponent(v.src).includes(b.split("/").pop());
+    }, p2.lastOutput, { timeout: 180000 });
+    await page.waitForSelector(".history .h:has-text('おまかせ')");
+    await page.waitForTimeout(800);
+    await shot("9-auto-review");
+    const p3 = JSON.parse(fs.readFileSync(path.join(userData, "project.json"), "utf8"));
+    assert.deepStrictEqual(p3.cuts.map((c) => c.media.file), [f.landscape, f.photo]);
+    assert.strictEqual(p3.cuts[0].trimStart, 2);
+    assert.strictEqual(p3.cuts[0].telopText, "おまかせで\n作りました");
+    assert.strictEqual(p3.cuts[0].se.file, f.se1);
+    assert.strictEqual(p3.cuts[1].durationMode, "manual");
+    assert.strictEqual(p3.bgm.file, f.bgm);
+    assert.strictEqual(p3.narration.voiceId, 2);
+    assert.deepStrictEqual(p3.customStyles.map((s) => s.name), ["回って登場", "きらっと"], "前に作った出方も引き継ぐ");
+    assert.strictEqual(p3.cuts[1].telopStyle, "custom:" + p3.customStyles[1].id);
+    assert.strictEqual(p3.revisions.length, 1);
+    assert.match(p3.revisions[0].instruction, /^おまかせ: テスト用/);
+    checkVideo(p3.lastOutput, "auto");
+    assert.deepStrictEqual(cl.requests[2], { provider: "claude", model: "claude-opus-5-5", images: 8 }, "素材の静止画を付けて頼んでいる");
+
     assert.deepStrictEqual(errors, [], "画面にエラーが出ていない");
-    console.log("OK: e2e", p2.lastOutput);
+    console.log("OK: e2e", p3.lastOutput);
   } catch (e) {
     if (page) {
       await page.screenshot({ path: path.join(SHOTS, "failed.png") }).catch(() => {});

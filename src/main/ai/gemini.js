@@ -9,14 +9,16 @@ function modelPath(model) {
   return `models/${encodeURIComponent(m)}`;
 }
 
-async function askGemini(cfg, { system, user, schema }) {
+async function askGemini(cfg, { system, user, schema, images }) {
   if (!cfg.apiKey) throw new AiError("Gemini の API キーが設定されていません。「設定」で入れてください");
   if (!cfg.model) throw new AiError("Gemini のモデルが選ばれていません。「設定」で選んでください");
   const url = `${GEMINI_BASE}/${modelPath(cfg.model)}:generateContent`;
   const headers = { "x-goog-api-key": cfg.apiKey };
+  // 画像があれば、ラベルの文と画像を交互に並べ、最後に本文を置く
+  const imageParts = (images || []).flatMap((img) => [{ text: img.label }, { inlineData: { mimeType: img.mime, data: img.base64 } }]);
   const base = {
     systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: "user", parts: [{ text: user }] }],
+    contents: [{ role: "user", parts: [...imageParts, { text: user }] }],
   };
   let res;
   try {

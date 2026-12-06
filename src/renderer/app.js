@@ -912,6 +912,110 @@ function viewReview() {
   );
 }
 
+// ── おまかせ（全自動） ────────────────────────────────
+
+// 閉じても入力が消えないように持っておく
+const autoDraft = { request: "", paths: [] };
+
+function openAuto() {
+  const modal = document.getElementById("modal");
+  let running = false;
+  const close = () => {
+    if (!running) modal.classList.add("hidden");
+  };
+
+  const request = h("textarea", {
+    rows: 5,
+    id: "auto-request",
+    value: autoDraft.request,
+    placeholder: "例：新しく買った腕時計の紹介。30秒くらいで、明るくテンポよく。最後は「買ってよかった！」で締める",
+    oninput: (e) => (autoDraft.request = e.target.value),
+  });
+  const files = h("div", { class: "muted small", id: "auto-files", style: { marginTop: "6px" } });
+  const renderFiles = () =>
+    files.replaceChildren(autoDraft.paths.length ? autoDraft.paths.map(basename).join("、") : "まだ選んでいません");
+  renderFiles();
+  const pick = h("button", { id: "btn-auto-pick" }, "素材を選ぶ…（ファイルかフォルダ）");
+  pick.addEventListener("click", async () => {
+    try {
+      const ps = await api.auto.pick();
+      if (ps.length) {
+        autoDraft.paths = ps;
+        renderFiles();
+      }
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+
+  const lib = state.library;
+  const notes = [
+    `素材から取り出した静止画を ${aiName()} に送り、映っているものを見てカット割り・テロップ・ナレーション・BGM・効果音を決めます。`,
+    lib.bgm.length || lib.se.length
+      ? `素材フォルダの BGM ${lib.bgm.length} 曲・効果音 ${lib.se.length} 個から選びます（曲は名前で雰囲気を判断します）。`
+      : "素材フォルダの bgm・se が空なので、BGM と効果音なしで作ります（入れておくと AI が選びます）。",
+    state.voicevox.ok ? "ナレーションは VOICEVOX で読み上げます。" : "VOICEVOX につながっていないので、ナレーションなしで作ります。",
+    "できた動画は「8. レビューと修正」で確認でき、文章で直せます。今の内容は置き換わります（「設定を1つ前に戻す」で戻せます）。",
+  ];
+
+  const log = h("div", { class: "log hidden", id: "auto-log" });
+  const runBtn = h("button", { class: "primary", id: "btn-auto-run" }, "作る");
+  const cancelBtn = h("button", { onclick: close }, "閉じる");
+  runBtn.addEventListener("click", async () => {
+    const text = request.value.trim();
+    if (!text) return toast("作りたい動画を書いてください");
+    if (!autoDraft.paths.length) return toast("素材を選んでください");
+    const p = state.project;
+    if (p.cuts.some((c) => c.media || c.telopText.trim() || c.narrationText.trim()) && !confirm("今の内容を、おまかせで作った内容に置き換えます。よろしいですか？")) return;
+
+    running = true;
+    runBtn.disabled = pick.disabled = cancelBtn.disabled = request.disabled = true;
+    runBtn.replaceChildren(h("span", { class: "spin" }), " 作っています…");
+    log.classList.remove("hidden");
+    log.textContent = "";
+    const off = api.auto.onLog((m) => {
+      log.textContent += m + "\n";
+      log.scrollTop = log.scrollHeight;
+    });
+    try {
+      const r = await api.auto.run({ request: text, paths: autoDraft.paths, customStyles: p.customStyles });
+      state.undo.push(JSON.parse(JSON.stringify(p)));
+      const next = normalizeProject(r.project);
+      next.revisions = [{ instruction: "おまかせ: " + text, summary: r.summary, at: new Date().toISOString() }];
+      state.project = next;
+      state.render = null;
+      changed();
+      running = false;
+      modal.classList.add("hidden");
+      toast("構成ができました。動画を作ります");
+      go(6);
+      await generate();
+    } catch (e) {
+      running = false;
+      runBtn.disabled = pick.disabled = cancelBtn.disabled = request.disabled = false;
+      runBtn.textContent = "作る";
+      toast(e.message, true);
+    } finally {
+      off();
+    }
+  });
+
+  modal.replaceChildren(
+    h(
+      "div",
+      { class: "dialog" },
+      h("h2", {}, "おまかせで作る"),
+      h("div", { class: "field" }, h("label", { for: "auto-request" }, "作りたい動画"), request),
+      h("div", { class: "field" }, h("label", {}, "素材"), pick, files),
+      h("ul", { class: "muted small", style: { paddingLeft: "18px", lineHeight: "1.7" } }, notes.map((n) => h("li", {}, n))),
+      log,
+      h("div", { class: "row", style: { marginTop: "12px" } }, h("div", { class: "spacer" }), cancelBtn, runBtn),
+    ),
+  );
+  modal.classList.remove("hidden");
+  request.focus();
+}
+
 // ── 設定 ──────────────────────────────────────────────
 
 function aiShort() {
@@ -1075,6 +1179,7 @@ async function init() {
   document.getElementById("btn-prev").onclick = () => go(state.step - 1);
   document.getElementById("btn-next").onclick = () => go(state.step + 1);
   document.getElementById("btn-settings").onclick = openSettings;
+  document.getElementById("btn-auto").onclick = openAuto;
   document.getElementById("btn-new").onclick = () => {
     if (!confirm("今の内容を消して、新しく作り始めますか？（保存していない内容は消えます）")) return;
     const voice = state.project.narration.voiceId;

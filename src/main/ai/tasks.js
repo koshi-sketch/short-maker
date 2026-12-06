@@ -1,7 +1,8 @@
-// AI を使う 2 か所（どの AI でも同じ）:
+// AI を使う 3 か所（どの AI でも同じ）:
 //   1. テロップの出方を文章で指示 → 出方のスペック（telop.js の形式）を作る
 //   2. できた動画への修正指示 → プロジェクトの設定をどう変えるかを返す
-// どちらも JSON スキーマで形を指定して受け取り、値は telop.js の normalizeSpec などで丸めてから使う。
+//   3. おまかせ（全自動）：作りたい動画 + 素材の静止画 → プロジェクトをまるごと作る
+// どれも JSON スキーマで形を指定して受け取り、値は telop.js の normalizeSpec などで丸めてから使う。
 // 実際の呼び出しは ai/index.js の askJSON が、設定で選ばれた AI（Claude / ChatGPT / Gemini / 互換）に振り分ける。
 const TelopFX = require("../../shared/telop.js");
 const ai = require("./index.js");
@@ -228,4 +229,153 @@ function applyRevision(project, out, catalog) {
   return p;
 }
 
-module.exports = { makeTelopStyle, revise, applyRevision, SPEC_SCHEMA, REVISION_SCHEMA };
+// ── 3. おまかせ（全自動）：やりたいことと素材から、プロジェクトをまるごと作る ──
+
+const AUTO_SCHEMA = obj({
+  summary: STR,
+  cuts: {
+    type: "array",
+    items: obj({
+      material: { type: "integer" },
+      trimStart: NUM,
+      telopText: STR,
+      telopStyle: STR,
+      narrationText: STR,
+      voiceId: NULLABLE_INT,
+      se: NULLABLE_STR,
+      seOffset: NUM,
+      durationMode: { type: "string", enum: ["auto", "manual"] },
+      duration: NUM,
+      keepAudio: BOOL,
+      audioVolume: NUM,
+    }),
+  },
+  bgm: NULLABLE_STR,
+  bgmVolume: NUM,
+  voiceId: NULLABLE_INT,
+  narrationSpeed: NUM,
+  seVolume: NUM,
+  newStyles: {
+    type: "array",
+    items: obj({ key: STR, name: STR, spec: SPEC_SCHEMA }),
+  },
+});
+
+const MAX_CUTS = 40;
+
+/**
+ * request: やりたいこと（文章）, materials: auto.js の describe() の結果,
+ * catalog: { bgm, se, voices }, customStyles: 今ある自作の出方（新しいプロジェクトでも使えるように引き継ぐ）
+ * 返り値: { summary, project }
+ */
+async function autoPlan(cfg, { request, materials, catalog, customStyles = [] }, onModelPicked) {
+  if (!materials || !materials.length) throw new Error("素材がありません");
+  const voices = catalog.voices || [];
+  const styles = [
+    ...TelopFX.PRESETS.map((p) => ({ id: p.id, name: p.name })),
+    ...customStyles.map((c) => ({ id: "custom:" + c.id, name: c.name })),
+  ];
+
+  const system = `あなたはショート動画の編集者です。ユーザーの「作りたい動画」と手元の素材から、縦型ショート動画（1080×1920）の構成をまるごと決めます。
+素材ごとに中身がわかる静止画を付けます（動画は何秒あたりのコマかをラベルに書いてある）。映っているものをよく見て、内容に合ったカット割りとテロップにしてください。
+
+返す JSON のルール:
+- cuts は動画の頭から順に並べたカット。material は使う素材の番号（素材一覧の番号）。合わない素材は使わなくてよい。長い動画は trimStart を変えて何回使ってもよい
+- 長さの指定がなければ、全体で 15〜30 秒、カットは 4〜8 個くらいにする。1 カットは 1.5〜5 秒
+- trimStart は動画のどこから使うか（秒）。そのカットの長さ分が素材の中に収まるようにする。写真は 0
+- telopText はそのカットのテロップ。短く（1 行 12 文字くらいまで、2 行まで。改行は \\n）。要らないカットは空文字
+- telopStyle は「使えるテロップの出方」の id。合うものが無いときだけ newStyles に作り、telopStyle に "new:<key>" と書く。全カットばらばらにせず、統一感を出す（強調したいカットだけ変える）
+- narrationText は読み上げる文（話し言葉で、1 カット 1〜2 文）。${voices.length ? "要らないカットは空文字" : "いまは VOICEVOX につながっていないので、すべて空文字にする"}
+- durationMode: ナレーションがあるカットは "auto"（読み終わる長さになる）。ないカットは "manual" にして duration（秒）を決める
+- keepAudio は、素材の元の音（話し声や環境音）を聞かせたいときだけ true。audioVolume は元の音の音量（1 が等倍）
+- bgm は「使える BGM」の名前か null。曲の名前から雰囲気が合うものを選ぶ。bgmVolume はナレーションがあれば 0.15〜0.25、なければ 0.3〜0.5
+- se は「使える効果音」の名前か null。使いすぎない（全体で 0〜3 か所）。seOffset はカットの頭から鳴らすまでの秒
+- voiceId は全体の声（「使える声」の id）。カットの voiceId は、そのカットだけ声を変えたいときだけ入れ、ふだんは null
+- narrationSpeed は 0.8〜1.3、seVolume は 0.5〜1
+- summary には、どんな構成にしたか（カットごとに、使った素材と狙い）を日本語で短く箇条書きにする。素材だけではできないこと（素材に無い映像など）を頼まれたら、それも書く
+
+${SPEC_GUIDE}`;
+
+  const user = `## 作りたい動画
+${request}
+
+## 素材一覧
+${materials.map((m) => `- ${m.index}: ${m.type === "image" ? "写真" : `動画 ${m.duration.toFixed(1)}秒・${m.hasAudio ? "音あり" : "音なし"}`}「${m.name}」`).join("\n")}
+
+## 使えるテロップの出方
+${styles.map((s) => `- ${s.id}: ${s.name}`).join("\n")}
+
+## 使える BGM
+${(catalog.bgm || []).map((b) => `- ${b.name}`).join("\n") || "（なし。bgm は null にする）"}
+
+## 使える効果音
+${(catalog.se || []).map((s) => `- ${s.name}`).join("\n") || "（なし。se は null にする）"}
+
+## 使える声
+${voices.map((v) => `- ${v.id}: ${v.name}`).join("\n") || "（なし。voiceId は null にする）"}`;
+
+  const images = materials.flatMap((m) =>
+    m.thumbs.map((th) => ({
+      label: m.type === "image" ? `素材 ${m.index}（写真）` : `素材 ${m.index}（${th.t.toFixed(1)}秒あたり）`,
+      mime: "image/jpeg",
+      base64: th.base64,
+    })),
+  );
+  const out = await ai.askJSON(cfg, { system, user, images, schema: AUTO_SCHEMA, schemaName: "auto_plan" }, onModelPicked);
+  return { summary: String(out.summary || ""), project: buildAutoProject(out, materials, catalog, customStyles) };
+}
+
+/** AI の返答から新しいプロジェクトを組み立てる。カットの中身は修正指示と同じ applyRevision で、値を確かめながら当てる */
+function buildAutoProject(out, materials, catalog, customStyles) {
+  const voices = catalog.voices || [];
+  const cutsIn = (out.cuts || []).filter((c) => c && Number.isInteger(c.material) && materials[c.material]).slice(0, MAX_CUTS);
+  if (!cutsIn.length) throw new Error("AI がカットを作れませんでした。作りたい動画を具体的に書いて、もう一度試してください");
+
+  const base = {
+    version: 1,
+    cuts: cutsIn.map((c) => {
+      const m = materials[c.material];
+      return {
+        media: { file: m.file, name: m.name, type: m.type },
+        trimStart: 0,
+        keepAudio: false,
+        audioVolume: 1,
+        durationMode: "manual",
+        duration: 3,
+        telopText: "",
+        telopStyle: TelopFX.PRESETS[0].id,
+        narrationText: "",
+        voiceId: null,
+        se: { file: null, offset: 0 },
+      };
+    }),
+    customStyles: JSON.parse(JSON.stringify(customStyles || [])),
+    bgm: { file: null, volume: 0.25 },
+    narration: { voiceId: voices.length ? voices[0].id : null, speed: 1, volume: 1 },
+    seVolume: 0.8,
+  };
+  const p = applyRevision(base, { ...out, cuts: cutsIn.map((c, index) => ({ ...c, index })) }, catalog);
+
+  p.cuts.forEach((c, i) => {
+    const m = materials[cutsIn[i].material];
+    if (!voices.length) {
+      c.narrationText = "";
+      c.voiceId = null;
+    }
+    // ナレーションの無いカットは、AI が決めた秒数にする
+    if (!c.narrationText.trim() && c.durationMode === "auto") c.durationMode = "manual";
+    if (m.type === "image") {
+      c.trimStart = 0;
+      c.keepAudio = false;
+    } else {
+      // そのカットの長さが素材の中に収まるように（ナレーションに合わせるときは長さが決まっていないので 1 秒ぶん残す）
+      const need = c.durationMode === "manual" ? c.duration : 1;
+      c.trimStart = Math.min(c.trimStart, Math.max(0, m.duration - need));
+      if (!m.hasAudio) c.keepAudio = false;
+    }
+  });
+  if (!voices.length) p.narration.voiceId = null;
+  return p;
+}
+
+module.exports = { makeTelopStyle, revise, applyRevision, autoPlan, buildAutoProject, SPEC_SCHEMA, REVISION_SCHEMA, AUTO_SCHEMA };

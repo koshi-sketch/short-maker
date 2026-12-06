@@ -8,6 +8,7 @@ const voicevox = require("./voicevox.js");
 const ai = require("./ai/index.js");
 const tasks = require("./ai/tasks.js");
 const render = require("./render.js");
+const auto = require("./auto.js");
 
 app.setName("ShortMaker");
 // テストでは別の保存先を使う（本番の設定やプロジェクトを汚さない）
@@ -138,6 +139,37 @@ handle("ai:revise", (args) => {
   const cfg = config.getAiConfig();
   return tasks.revise(cfg, args, rememberModel(cfg.provider));
 });
+// おまかせ（全自動）。素材はファイルでもフォルダでも選べる
+handle("auto:pick", async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: "素材を選ぶ（ファイルかフォルダ。複数選べます）",
+    properties: ["openFile", "openDirectory", "multiSelections"],
+    filters: [
+      { name: "動画・写真", extensions: [...auto.VIDEO_EXT, ...render.IMAGE_EXT].map((e) => e.slice(1)) },
+      { name: "すべてのファイル", extensions: ["*"] },
+    ],
+  });
+  return r.canceled ? [] : r.filePaths;
+});
+handle("ai:auto", async ({ request, paths, customStyles }) => {
+  const log = (m) => send("auto:log", m);
+  if (!String(request || "").trim()) throw new Error("作りたい動画を書いてください");
+  const files = auto.collect(paths);
+  if (!files.length) throw new Error("選んだ中に動画・写真が見つかりませんでした");
+  const materials = await auto.describe(files, settings(), log);
+  const lib = library.list(config.getPublic().libraryDir);
+  let voices = [];
+  try {
+    voices = (await voicevox.listVoices(config.getPublic().voicevoxUrl)).map((v) => ({ id: v.id, name: v.name }));
+  } catch {
+    log("VOICEVOX につながらないので、ナレーションなしで作ります");
+  }
+  const cfg = config.getAiConfig();
+  const shots = materials.reduce((n, m) => n + m.thumbs.length, 0);
+  log(`${ai.provider(cfg.provider).short} が構成を考えています（素材 ${materials.length} 個・静止画 ${shots} 枚）…`);
+  return tasks.autoPlan(cfg, { request, materials, catalog: { bgm: lib.bgm, se: lib.se, voices }, customStyles }, rememberModel(cfg.provider));
+});
+
 // 設定画面の「一覧を取得」。保存前に入力したキーや URL でも試せるようにする
 handle("ai:models", ({ provider, apiKey, baseUrl } = {}) => {
   const cfg = config.getAiConfig(provider);

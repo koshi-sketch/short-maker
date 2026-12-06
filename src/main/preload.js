@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld("api", {
     revise: (args) => call("ai:revise", args),
     models: (args) => call("ai:models", args),
   },
+  auto: {
+    pick: () => call("auto:pick"),
+    run: (args) => call("ai:auto", args),
+    onLog: (fn) => on("auto:log", fn),
+  },
   project: {
     load: () => call("project:load"),
     save: (p) => call("project:save", p),

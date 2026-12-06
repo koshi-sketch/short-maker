@@ -11,6 +11,9 @@
 
 カットの長さは「自動」ならナレーションの長さに合わせる（手動で秒数指定も可）。
 
+**おまかせ（全自動）**：右上「おまかせで作る」→ 作りたい動画（文章）+ 素材（ファイルかフォルダ）→ AI が 1〜6 を全部決める → そのまま 7 生成 → 8 で開く。
+素材の中身は、取り出した小さな静止画（長い辺 512px・合計 40 枚まで）を AI に見せて判断させる（ユーザーが「見せる」を選んだ）。
+
 ## 構成
 
 - `src/main/main.js` … IPC（`ipcMain.handle` は `{ok, value|error}` を返す）。`SHORTMAKER_USER_DATA` で保存先を変えられる
@@ -25,6 +28,10 @@
   - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
   - `claude.js`（@anthropic-ai/sdk、`claude-opus-5-5`）、`openai.js`（Responses API / 互換は Chat Completions）、`gemini.js`（generateContent）
   - どれも JSON スキーマで形を指定し、受け付けられなければ JSON モード → 文章での指示に切り替える。モデル名が空なら一覧から自動で選んで保存
+  - `askJSON` の `images: [{label, mime, base64}]` で画像も渡せる（4 種類とも。ラベルの文と画像を交互に並べ、最後に本文）
+  - `tasks.js` の `autoPlan` がおまかせ。返答の cuts は `material`（素材の番号）付きで、`buildAutoProject` が素材を当ててから `applyRevision` で中身を当てる。
+    そのあと開始位置を素材の長さに収める・ナレーションの無いカットは秒数指定にする・VOICEVOX が無ければナレーションを消す
+- `src/main/auto.js` … おまかせの下ごしらえ（Electron に依存しない）。`collect`（ファイル・フォルダ → 動画と写真）、`describe`（長さ・音の有無と静止画）
 - `src/main/voicevox.js` … VOICEVOX の HTTP API（既定 `http://127.0.0.1:50021`）
 - `src/renderer/app.js` … 画面（ライブラリなしの素の DOM。`h()` で組み立てる）
 
@@ -32,8 +39,8 @@
 
 ```sh
 npm run test:render   # 書き出しだけ（音の組み合わせ 5 通り）
-npm run test:ai       # AI 4 種類の呼び出し（偽の API サーバー）
-npm i --no-save playwright && npm test   # アプリを起動して 1〜8 を画面から操作（Linux では xvfb-run -a npm test）
+npm run test:ai       # AI 4 種類の呼び出し（偽の API サーバー）。おまかせの素材集め・静止画・画像の渡し方・組み立てもここ
+npm i --no-save playwright && npm test   # アプリを起動して 1〜8 とおまかせを画面から操作（Linux では xvfb-run -a npm test）
 ```
 
 VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像は `test/.out/shots/`。

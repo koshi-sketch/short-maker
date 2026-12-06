@@ -10,7 +10,19 @@ function client(apiKey) {
   return apiKey ? new AnthropicClient({ apiKey }) : new AnthropicClient();
 }
 
-async function askJSON(cfg, { system, user, schema }) {
+/** 画像があれば、ラベルの文と画像を交互に並べ、最後に本文を置く */
+function userContent(user, images) {
+  if (!images || !images.length) return user;
+  return [
+    ...images.flatMap((img) => [
+      { type: "text", text: img.label },
+      { type: "image", source: { type: "base64", media_type: img.mime, data: img.base64 } },
+    ]),
+    { type: "text", text: user },
+  ];
+}
+
+async function askJSON(cfg, { system, user, schema, images }) {
   let res;
   try {
     res = await client(cfg.apiKey).beta.messages.create({
@@ -20,7 +32,7 @@ async function askJSON(cfg, { system, user, schema }) {
       fallbacks: "default",
       output_config: { effort: "medium", format: { type: "json_schema", schema } },
       system,
-      messages: [{ role: "user", content: user }],
+      messages: [{ role: "user", content: userContent(user, images) }],
     });
   } catch (e) {
     throw new AiError(explain(e));
