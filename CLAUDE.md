@@ -50,5 +50,10 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   向き・色とも元と同じ。HEIC（3:4）は中央を 9:16 に切り出す
 - safeStorage（キーチェーン）：Gemini のキーが `enc` で保存され、再起動後も読める。ただし Electron 45 で `safeStorage.decryptString` が非推奨の警告を出す（いまは動く）
 - 本物の Gemini API：「一覧を取得」（49 件）と、文章からのテロップの出方づくりが通った。モデルは空のまま → `gemini-3.8-flash` を自動で選んで保存
-- Mac でまだ確かめていないこと：iPhone の HDR 動画（手元の素材はすべて SDR だった。Homebrew の ffmpeg には zscale が無いが、HDR 変換は同梱 ffmpeg で行う）、
-  本物の VOICEVOX アプリとの接続、本物の ChatGPT・Claude の API
+- iPhone の HDR 動画（HLG・10bit・BT.2020・4K）：HDR と判定され、同梱 ffmpeg の zscale + tonemap で SDR に変換。色あせずに出る
+  （Homebrew の ffmpeg には zscale が無いので、ffmpeg は同梱のものを使う）
+- 本物の VOICEVOX アプリ（0.26.2）：つながり、ナレーションも作れる。直したこと 2 つ
+  - 0.26 から話し声のスタイルの type が `talk` ではなく `streaming_talk` になり、声の一覧が 0 件になっていた → type に talk を含むものを入れる
+  - 本物には ID 0 の声（四国めたん あまあま）があり、カットの声が未選択（null）でも `Number(null) === 0` でその声が選ばれて見えていた
+  - 偽の VOICEVOX にも streaming_talk と ID 0 の声を入れ、test:render と npm test で確かめるようにした
+- Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

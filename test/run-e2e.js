@@ -158,6 +158,10 @@ async function saveSettings(page) {
     // 6. ナレーション
     await page.click("#btn-next");
     await page.waitForSelector("text=VOICEVOX に接続中");
+    // 声を選んでいないカットは「全体と同じ声」と出る（ID 0 の声があっても、それが選ばれて見えない）
+    const cutVoices = await page.$$eval("select", (ss) =>
+      ss.filter((s) => s.options[0] && s.options[0].text === "全体と同じ声").map((s) => s.value));
+    assert.ok(cutVoices.length > 0 && cutVoices.every((v) => v === ""), "カットの声: " + JSON.stringify(cutVoices));
     await page.fill('textarea[data-narration="0"]', "今日はテストの日です");
     await page.fill('textarea[data-narration="2"]', "写真にもテロップが入ります");
     await shot("6-narration");

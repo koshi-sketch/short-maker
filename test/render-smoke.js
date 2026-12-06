@@ -16,6 +16,11 @@ const fixtures = require("./fixtures.js");
   const vv = await mock.start();
   const { ffmpeg, ffprobe } = render.tools();
 
+  // 声の一覧：talk と streaming_talk（VOICEVOX 0.26〜）は入れ、歌唱用は除く
+  const voiceIds = (await require("../src/main/voicevox.js").listVoices(vv.url)).map((v) => v.id);
+  assert.deepStrictEqual(voiceIds, [1, 2, 3, 4, 0]);
+  console.log("OK 声の一覧:", voiceIds.join(", "));
+
   const scenarios = {
     "全部入り（元の音あり）": {
       cuts: [

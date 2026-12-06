@@ -33,7 +33,8 @@ async function listVoices(url) {
   const out = [];
   for (const sp of speakers) {
     for (const st of sp.styles || []) {
-      if (st.type && st.type !== "talk") continue; // 歌唱用のスタイルは除く
+      // 歌唱用（sing・frame_decode など）は除く。VOICEVOX 0.26 から話し声の type は streaming_talk
+      if (st.type && !/talk/.test(st.type)) continue;
       out.push({ id: st.id, name: `${sp.name}（${st.name}）`, speaker: sp.name, style: st.name });
     }
   }

@@ -4,6 +4,8 @@ const http = require("http");
 const SPEAKERS = [
   { name: "テスト話者A", speaker_uuid: "a", styles: [{ name: "ノーマル", id: 1, type: "talk" }, { name: "あまあま", id: 2, type: "talk" }] },
   { name: "テスト話者B", speaker_uuid: "b", styles: [{ name: "ノーマル", id: 3, type: "talk" }, { name: "ハミング", id: 99, type: "frame_decode" }] },
+  // VOICEVOX 0.26 からの話し声の type。本物と同じく ID 0 の声も置く
+  { name: "テスト話者C", speaker_uuid: "c", styles: [{ name: "ノーマル", id: 4, type: "streaming_talk" }, { name: "ささやき", id: 0, type: "streaming_talk" }, { name: "うた", id: 98, type: "sing" }] },
 ];
 
 function wav(seconds, freq) {

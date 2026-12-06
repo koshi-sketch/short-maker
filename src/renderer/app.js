@@ -648,7 +648,8 @@ function voiceSelect(value, onChange, withGlobal) {
     "select",
     { onchange: (e) => onChange(e.target.value === "" ? null : Number(e.target.value)) },
     withGlobal ? h("option", { value: "" }, "全体と同じ声") : h("option", { value: "" }, "声を選ぶ…"),
-    [...groups.entries()].map(([speaker, vs]) => h("optgroup", { label: speaker }, vs.map((v) => h("option", { value: v.id, selected: Number(value) === v.id }, v.name)))),
+    // value が null のとき Number(null) は 0 になり、ID 0 の声（本物の VOICEVOX にはある）が選ばれて見えてしまうので先に除く
+    [...groups.entries()].map(([speaker, vs]) => h("optgroup", { label: speaker }, vs.map((v) => h("option", { value: v.id, selected: value != null && Number(value) === v.id }, v.name)))),
     value != null && !state.voices.some((v) => v.id === Number(value)) ? h("option", { value, selected: true }, `ID ${value}`) : null,
   );
   return sel;
