@@ -105,9 +105,12 @@ async function saveSettings(page) {
   // 最初の版の保存形式（apiKeyPlain）のまま。Claude のキーとして引き継がれるかも確かめる
   fs.writeFileSync(path.join(userData, "config.json"), JSON.stringify({ voicevoxUrl: vv.url, libraryDir: f.library, apiKeyPlain: "sk-test" }));
 
+  // SHORTMAKER_APP に npm run dist で作ったアプリの実行ファイル（…/ShortMaker.app/Contents/MacOS/ShortMaker）を入れると、そちらを確かめる
+  const packaged = process.env.SHORTMAKER_APP;
   const app = await electron.launch({
-    executablePath: require("electron"),
-    args: ["--no-sandbox", path.join(__dirname, "..")],
+    executablePath: packaged || require("electron"),
+    // --use-mock-keychain: 本物のキーチェーンを使わない（書き出したアプリは署名が違うので、使うと macOS の確認が出て止まる）
+    args: ["--no-sandbox", "--use-mock-keychain", ...(packaged ? [] : [path.join(__dirname, "..")])],
     env: { ...process.env, SHORTMAKER_USER_DATA: userData, ANTHROPIC_BASE_URL: cl.url, SHORTMAKER_GEMINI_BASE: cl.url + "/gemini/v1beta" },
   });
   const errors = [];
@@ -197,7 +200,7 @@ async function saveSettings(page) {
     const p1 = JSON.parse(fs.readFileSync(path.join(userData, "project.json"), "utf8"));
     assert.ok(p1.lastOutput && fs.existsSync(p1.lastOutput), "動画ができている");
     assert.strictEqual(p1.cuts[2].telopStyle.startsWith("custom:"), true);
-    checkVideo(p1.lastOutput, "first");
+    await checkVideo(p1.lastOutput, "first");
 
     // Gemini で作った出方の結果と、自動で選んだモデルが保存されていること
     assert.deepStrictEqual(cl.requests, [{ provider: "gemini", model: "gemini-3.8-flash", key: "gm-key" }]);
@@ -230,7 +233,7 @@ async function saveSettings(page) {
     assert.strictEqual(p2.bgm.volume, 0.1);
     assert.strictEqual(p2.revisions.length, 1);
     assert.notStrictEqual(p2.lastOutput, before);
-    checkVideo(p2.lastOutput, "revised");
+    await checkVideo(p2.lastOutput, "revised");
     assert.deepStrictEqual(cl.requests.map((r) => r.provider), ["gemini", "claude"]);
     assert.strictEqual(cl.requests[1].model, "claude-opus-5-5");
 
@@ -261,7 +264,7 @@ async function saveSettings(page) {
     assert.strictEqual(p3.cuts[1].telopStyle, "custom:" + p3.customStyles[1].id);
     assert.strictEqual(p3.revisions.length, 1);
     assert.match(p3.revisions[0].instruction, /^おまかせ: テスト用/);
-    checkVideo(p3.lastOutput, "auto");
+    await checkVideo(p3.lastOutput, "auto");
     assert.deepStrictEqual(cl.requests[2], { provider: "claude", model: "claude-opus-5-5", images: 8 }, "素材の静止画を付けて頼んでいる");
 
     assert.deepStrictEqual(errors, [], "画面にエラーが出ていない");
@@ -284,14 +287,13 @@ async function saveSettings(page) {
   process.exit(1);
 });
 
-function checkVideo(file, tag) {
+async function checkVideo(file, tag) {
   const { ffmpeg, ffprobe } = render.tools();
-  const info = JSON.parse(execFileSync(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file]));
-  const v = info.streams.find((s) => s.codec_type === "video");
-  assert.strictEqual(v.width, 1080);
-  assert.strictEqual(v.height, 1920);
-  assert.ok(info.streams.some((s) => s.codec_type === "audio"));
+  const info = await render.probe(ffprobe, file);
+  assert.strictEqual(info.width, 1080);
+  assert.strictEqual(info.height, 1920);
+  assert.ok(info.hasAudio);
   // 確認用に、各カットの途中のコマを並べた画像を作る
   execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", file, "-vf", "fps=2,scale=270:480,tile=8x2", "-frames:v", "1", path.join(SHOTS, `frames-${tag}.png`)]);
-  console.log(tag, "duration", parseFloat(info.format.duration).toFixed(2));
+  console.log(tag, "duration", info.duration.toFixed(2));
 }

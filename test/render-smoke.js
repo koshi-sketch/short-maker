@@ -28,6 +28,22 @@ const fixtures = require("./fixtures.js");
   assert.deepStrictEqual(wrap("これはとても長いテロップの例です。"), ["これはとても長い", "テロップの例です。"], "句点は行頭に来ない");
   console.log("OK テロップの折り返し");
 
+  // ffprobe の無い Mac では ffmpeg で素材を調べる。ffprobe と同じ結果になるか（HDR の判定も）
+  const hlg = path.join(out, "hlg.mp4");
+  if (!fs.existsSync(hlg))
+    execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", hlg]);
+  for (const file of [f.landscape, f.portrait, hlg, f.bgm, f.se1]) {
+    const a = await render.probe(ffprobe, file);
+    const b = await render.probe(ffmpeg, file);
+    // mp3 は ffmpeg の版で前後の無音の扱いが違い、0.05 秒ほどずれる（同梱 6.0 と Homebrew 9.0）
+    assert.ok(Math.abs(a.duration - b.duration) < 0.1, `${path.basename(file)} の長さ ${a.duration} / ${b.duration}`);
+    for (const k of ["hasVideo", "hasAudio", "width", "height", "hdr"]) assert.strictEqual(b[k], a[k], `${path.basename(file)} の ${k}`);
+  }
+  assert.strictEqual((await render.probe(ffmpeg, hlg)).hdr, true);
+  await assert.rejects(render.probe(ffmpeg, path.join(out, "無いファイル.mp4")), /読めませんでした/);
+  console.log("OK ffmpeg だけで素材を調べる（ffprobe と同じ結果）");
+
   // 声の一覧：talk と streaming_talk（VOICEVOX 0.26〜）は入れ、歌唱用は除く
   const voiceIds = (await require("../src/main/voicevox.js").listVoices(vv.url)).map((v) => v.id);
   assert.deepStrictEqual(voiceIds, [1, 2, 3, 4, 0]);
@@ -70,10 +86,12 @@ const fixtures = require("./fixtures.js");
       bgm: { file: f.bgm, volume: 0.5 },
     },
   };
+  // ffprobe の無い Mac と同じく、ffmpeg で素材を調べて書き出す
+  scenarios["ffprobe なし（ffmpeg で調べる）"] = { ...scenarios["全部入り（元の音あり）"], settings: { ffprobePath: ffmpeg } };
 
   try {
     for (const [name, project] of Object.entries(scenarios)) {
-      const job = await render.plan(project, { voicevoxUrl: vv.url, outputDir: path.join(out, "smoke") });
+      const job = await render.plan(project, { ...project.settings, voicevoxUrl: vv.url, outputDir: path.join(out, "smoke") });
       if (project.check) project.check(job);
       execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black@0.0:s=1080x1920,format=rgba",
         "-frames:v", "1", render.frameFile(job.dir, 0)]);
@@ -81,12 +99,11 @@ const fixtures = require("./fixtures.js");
       let last = 0;
       const file = await render.compose(job, {}, (p) => (last = p));
       assert.strictEqual(last, 1);
-      const info = JSON.parse(execFileSync(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file]));
-      const v = info.streams.find((s) => s.codec_type === "video");
-      assert.strictEqual(v.width, 1080);
-      assert.strictEqual(v.height, 1920);
-      assert.ok(info.streams.some((s) => s.codec_type === "audio"), "音声トラックがある");
-      const dur = parseFloat(info.format.duration);
+      const info = await render.probe(ffprobe, file);
+      assert.strictEqual(info.width, 1080);
+      assert.strictEqual(info.height, 1920);
+      assert.ok(info.hasAudio, "音声トラックがある");
+      const dur = info.duration;
       assert.ok(Math.abs(dur - job.total) < 0.1, `長さ ${dur} != ${job.total}`);
       console.log(`OK ${name}: ${job.cuts.map((c) => c.duration.toFixed(2)).join("+")} = ${dur.toFixed(2)}s`);
       fs.rmSync(file);

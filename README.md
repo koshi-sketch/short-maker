@@ -35,9 +35,8 @@ cd short-maker
 
 # 3. 部品を入れる（Electron と ffmpeg もここで入る。数分かかる）
 npm install
-#    同梱の ffprobe は Intel 用なので、Rosetta の無い Apple シリコンの Mac では動かない。
-#    そのときは Homebrew の ffmpeg を入れておけば、自動でそちらを使う
-brew install ffmpeg
+#    同梱の ffprobe は Intel 用で、Rosetta の無い Apple シリコンの Mac では動かないが、
+#    そのときは同梱の ffmpeg で素材を調べるので、ほかに入れるものは無い
 
 # 4. Claude を使うなら（ブラウザでログイン）。ほかの AI を使うなら下の「AI の切り替え」へ
 brew install anthropics/tap/ant
@@ -101,6 +100,30 @@ npm install
 npm start
 ```
 
+## ほかの Mac で使う
+
+### A. アプリをコピーする（使うだけならこちら。Node.js も Homebrew も要らない）
+
+1. この Mac で `npm run dist` を実行する → `dist/ShortMaker-mac-arm64.zip`（約 135MB）ができる
+2. zip をほかの Mac に送る（AirDrop・USB メモリ・iCloud Drive など）→ ダブルクリックで開いて、`ShortMaker.app` を「アプリケーション」フォルダに入れる
+3. 最初の 1 回だけ：ダブルクリックすると「開けません」と出る（Apple の公証を受けていない自作アプリのため）。
+   「完了」を押して、**システム設定 → プライバシーとセキュリティ** の下の方にある「“ShortMaker”はブロックされました」の **「このまま開く」** を押す
+
+- 作れるのは、`npm run dist` を実行した Mac と同じ種類（Apple シリコン）向けだけ。Intel の Mac では B の方法で
+- 新しい版にするときは、この Mac で `git pull` → `npm run dist` をして、もう一度コピーする。
+  そのあと最初に起動したときにキーチェーンの確認が出たら、Mac のログインパスワードを入れて「常に許可」を押す（版ごとに署名が変わるため）
+
+### B. 開発の環境ごと用意する（その Mac でも Claude Code で手を入れるなら）
+
+上の「Mac mini での準備」と同じ手順（`git clone` → `npm install` → `npm start`）。作業の前に `git pull` で最新にする。
+
+### どちらの方法でも、その Mac でやること
+
+- **API キー**：「設定」で入れ直す（キーはその Mac のキーチェーンで暗号化して保存しているので、コピーされない）
+- **VOICEVOX**：入れて起動しておく
+- **BGM・効果音**：`~/Documents/ShortMaker/` の `bgm/`・`se/` をコピーする。
+  両方の Mac で「設定」の素材フォルダを iCloud Drive の中のフォルダにしておけば、コピーしなくても同じものが使える
+
 ## メモ
 
 - **テロップの出方**は、プリセットも AI が作るものも同じ形式の設定（`src/shared/telop.js`）で表しています。AI の出力は範囲を確かめてから使うので、どの AI でも、おかしな値で描画が壊れることはありません。
@@ -114,9 +137,15 @@ npm start
 ## 開発用のテスト
 
 ```sh
-npm run test:render                # 書き出しだけ（音の組み合わせ 5 通り）
+npm run test:render                # 書き出しだけ（音の組み合わせ 5 通りと、ffprobe なしで ffmpeg だけで調べる場合）
 node test/ai-mock.js               # AI の呼び出し 4 種類（偽の API サーバーで確認）
 npm i --no-save playwright && npm test   # アプリを起動して 1〜8 を画面から操作（Linux では xvfb-run -a npm test）
+
+# npm run dist で作ったアプリを確かめる（ffprobe の無い Mac と同じく、同梱の ffmpeg で素材を調べる）
+A=dist/ShortMaker-darwin-arm64/ShortMaker.app/Contents
+SHORTMAKER_APP=$PWD/$A/MacOS/ShortMaker SHORTMAKER_FFPROBE=$PWD/$A/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg npm test
 ```
+
+テストのアプリは `--use-mock-keychain` で起動するので、本物のキーチェーンには触りません。
 
 VOICEVOX と AI はテストでは偽のサーバーを使うので、API キーは要りません。

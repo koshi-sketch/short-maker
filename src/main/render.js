@@ -33,19 +33,20 @@ function fromPackage(name) {
   }
 }
 
-const runnableCache = new Map();
-/** この PC で実際に動くか。ffprobe-static の Mac 用 arm64 版は中身が Intel 用で、Rosetta が無いと動かない */
-function canRun(bin) {
-  if (!runnableCache.has(bin)) {
-    let ok = false;
+const versionCache = new Map();
+/** `-version` の 1 行目（"ffmpeg version …" など）。動かなければ null。
+ *  ffprobe-static の Mac 用 arm64 版は中身が Intel 用で、Rosetta が無いと動かない */
+function versionOf(bin) {
+  if (!versionCache.has(bin)) {
+    let line = null;
     try {
-      execFileSync(bin, ["-version"], { stdio: "ignore", timeout: 15000 });
-      ok = true;
+      line = String(execFileSync(bin, ["-version"], { stdio: ["ignore", "pipe", "ignore"], timeout: 15000 })).split("\n")[0];
     } catch {}
-    runnableCache.set(bin, ok);
+    versionCache.set(bin, line);
   }
-  return runnableCache.get(bin);
+  return versionCache.get(bin);
 }
+const canRun = (bin) => versionOf(bin) !== null;
 
 /** 設定・環境変数で指定があればそれを使う。無ければ、同梱 → Homebrew → PATH の順に、動くものを選ぶ */
 function pickTool(name, pkg, chosen) {
@@ -54,9 +55,12 @@ function pickTool(name, pkg, chosen) {
   return candidates.find(canRun) || candidates[0];
 }
 
+/** 動く ffprobe が無いとき（Rosetta も Homebrew も無い Mac）は、ffprobe の代わりに ffmpeg を返す。probe() はどちらでも調べられる */
 function tools(settings = {}) {
   const ffmpeg = pickTool("ffmpeg", "ffmpeg-static", settings.ffmpegPath || process.env.SHORTMAKER_FFMPEG);
-  const ffprobe = pickTool("ffprobe", "ffprobe-static", settings.ffprobePath || process.env.SHORTMAKER_FFPROBE);
+  const chosen = settings.ffprobePath || process.env.SHORTMAKER_FFPROBE;
+  let ffprobe = pickTool("ffprobe", "ffprobe-static", chosen);
+  if (!chosen && !canRun(ffprobe) && canRun(ffmpeg)) ffprobe = ffmpeg;
   return { ffmpeg, ffprobe };
 }
 
@@ -101,7 +105,10 @@ async function pickVideoEncoder(ffmpeg) {
 
 // ── 素材の情報 ─────────────────────────────────────────
 
-async function probe(ffprobe, file) {
+/** 動画・音声の長さなど。bin は ffprobe でも ffmpeg でもよい（tools() の ffprobe をそのまま渡す） */
+async function probe(bin, file) {
+  if (/^ffmpeg /.test(versionOf(bin) || "")) return probeWithFfmpeg(bin, file);
+  const ffprobe = bin;
   const { stdout } = await run(ffprobe, [
     "-v", "error",
     "-show_entries", "format=duration:stream=codec_type,width,height,duration,color_transfer",
@@ -122,6 +129,33 @@ async function probe(ffprobe, file) {
     // iPhone の HDR 動画（HLG / PQ）。そのまま SDR にすると白っぽく色あせるので、書き出しで変換する
     hdr: Boolean(v && ["arib-std-b67", "smpte2084"].includes(v.color_transfer)),
   };
+}
+
+/** ffprobe の無い Mac 用。`ffmpeg -i` が表示する素材の情報を読む（出力先が無いので終了コードは 1 になる） */
+function probeWithFfmpeg(ffmpeg, file) {
+  return new Promise((resolve, reject) => {
+    execFile(ffmpeg, ["-hide_banner", "-nostdin", "-i", file], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const text = String(stderr);
+      // 2 つ目以降の入力は無いので、最初の Input の中だけを見る
+      if (!/^Input #0/m.test(text)) return reject(new Error(`素材を読めませんでした: ${path.basename(file)}\n${text.slice(-2000)}`));
+      const lines = text.split("\n");
+      const stream = (kind) => lines.find((l) => /^\s*Stream #0:\d+/.test(l) && l.includes(`: ${kind}: `));
+      const v = stream("Video");
+      const a = stream("Audio");
+      const d = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(text);
+      // 「(hvc1 / 0x31637668)」の 0x… を拾わないよう、「, 幅x高さ」の形だけを見る
+      const size = v && /, (\d+)x(\d+)\b/.exec(v);
+      resolve({
+        duration: d ? Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]) : 0,
+        hasVideo: Boolean(v),
+        hasAudio: Boolean(a),
+        width: size ? Number(size[1]) : 0,
+        height: size ? Number(size[2]) : 0,
+        // 色の情報は「yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67)」のように出る
+        hdr: Boolean(v && /arib-std-b67|smpte2084/.test(v)),
+      });
+    });
+  });
 }
 
 function mediaType(file) {

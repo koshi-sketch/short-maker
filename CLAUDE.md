@@ -23,6 +23,7 @@
   - ffmpeg は 2 回に分ける：音（ナレーション・BGM のダッキング・効果音・元の音 → mix.wav）→ 映像（切り出し + テロップ重ね + mix.wav → mp4）
   - 1 つのグラフにまとめると ffmpeg 7 で時々止まったため分けた。45 秒進まなければ止めて 1 回だけやり直す
   - HDR（HLG/PQ）は SDR に変換、HEIC は macOS の `sips` で JPEG に変換。libx264 が無ければ h264_videotoolbox
+  - `tools()` は動く ffprobe が無ければ ffprobe の代わりに ffmpeg を返し、`probe()` は `ffmpeg -i` の表示を読む（`-version` の 1 行目で見分ける）
 - `src/shared/telop.js` … テロップの出方の形式（`TelopFX`）。main と画面の両方で使う。AI の出力は `normalizeSpec` で丸めてから使う
 - `src/main/ai/` … AI の切り替え口
   - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
@@ -34,16 +35,20 @@
 - `src/main/auto.js` … おまかせの下ごしらえ（Electron に依存しない）。`collect`（ファイル・フォルダ → 動画と写真）、`describe`（長さ・音の有無と静止画）
 - `src/main/voicevox.js` … VOICEVOX の HTTP API（既定 `http://127.0.0.1:50021`）
 - `src/renderer/app.js` … 画面（ライブラリなしの素の DOM。`h()` で組み立てる）
+- `scripts/dist.js` … `npm run dist` でほかの Mac にコピーする `ShortMaker.app` と zip を `dist/` に作る（@electron/packager → アドホック署名 → ditto）。
+  ffmpeg-static は asar の外に出し、ffprobe-static は入れない。electron と @electron/packager は devDependencies
 
 ## テスト
 
 ```sh
-npm run test:render   # 書き出しだけ（音の組み合わせ 5 通り）
+npm run test:render   # 書き出しだけ（音の組み合わせ 5 通り + ffprobe なしで ffmpeg だけで調べる場合）
 npm run test:ai       # AI 4 種類の呼び出し（偽の API サーバー）。おまかせの素材集め・静止画・画像の渡し方・組み立てもここ
 npm i --no-save playwright && npm test   # アプリを起動して 1〜8 とおまかせを画面から操作（Linux では xvfb-run -a npm test）
 ```
 
 VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像は `test/.out/shots/`。
+`npm test` は `SHORTMAKER_APP`（書き出したアプリの実行ファイル）を入れるとそちらを動かす。アプリは `--use-mock-keychain` で起動する
+（書き出したアプリは署名が開発版と違うので、本物のキーチェーンを使うと macOS の確認が出たまま止まる）。手順は README の「開発用のテスト」。
 
 ## いまの状態
 
@@ -67,4 +72,8 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   画面の中身（電子ペーパー・裏の心拍センサー・腕につけたところ）を見分けて並べ、依頼どおり腕につけたところで締めた
   - 最初はテロップが「名作スマートウォッ / チ」のように 1 文字だけ次の行に落ちていた →
     `telop.js` の `wrapLines` ではみ出す段落は行の長さをそろえて折り返す。AI への指示にも「1 行は全角 `LINE_CHARS`（9）文字まで・意味の切れ目で改行」を入れた
+- ほかの Mac にコピーできるようにした（2026-12-06）：`npm run dist` → `dist/ShortMaker-mac-arm64.zip`（約 135MB、Apple シリコン用）。
+  書き出したアプリで、同梱の ffmpeg だけで素材を調べる設定（`SHORTMAKER_FFPROBE` に同梱の ffmpeg）にして `npm test`（1〜8 とおまかせ）が通る。
+  ffmpeg で調べた結果は実物の iPhone 動画 5 本（HDR 判定を含む）で ffprobe と同じ。mp3 の長さだけ ffmpeg の版の違いで 0.05 秒ほどずれる
+  - まだほかの Mac では起動していない。API キー（キーチェーン）・VOICEVOX・bgm/se はその Mac で用意する（README の「ほかの Mac で使う」）
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

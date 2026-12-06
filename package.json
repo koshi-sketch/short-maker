@@ -7,14 +7,18 @@
     "start": "electron .",
     "test": "node test/run-e2e.js",
     "test:render": "node test/render-smoke.js",
-    "test:ai": "node test/ai-mock.js"
+    "test:ai": "node test/ai-mock.js",
+    "dist": "node scripts/dist.js"
   },
   "license": "UNLICENSED",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
-    "electron": "^45.6.1",
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1"
+  }
 }
