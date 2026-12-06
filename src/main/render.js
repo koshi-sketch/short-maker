@@ -8,7 +8,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { spawn, execFile } = require("child_process");
+const { spawn, execFile, execFileSync } = require("child_process");
 const TelopFX = require("../shared/telop.js");
 const voicevox = require("./voicevox.js");
 
@@ -33,11 +33,30 @@ function fromPackage(name) {
   }
 }
 
+const runnableCache = new Map();
+/** この PC で実際に動くか。ffprobe-static の Mac 用 arm64 版は中身が Intel 用で、Rosetta が無いと動かない */
+function canRun(bin) {
+  if (!runnableCache.has(bin)) {
+    let ok = false;
+    try {
+      execFileSync(bin, ["-version"], { stdio: "ignore", timeout: 15000 });
+      ok = true;
+    } catch {}
+    runnableCache.set(bin, ok);
+  }
+  return runnableCache.get(bin);
+}
+
+/** 設定・環境変数で指定があればそれを使う。無ければ、同梱 → Homebrew → PATH の順に、動くものを選ぶ */
+function pickTool(name, pkg, chosen) {
+  if (chosen) return chosen;
+  const candidates = [fromPackage(pkg), `/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`, name].filter(Boolean);
+  return candidates.find(canRun) || candidates[0];
+}
+
 function tools(settings = {}) {
-  const ffmpeg =
-    settings.ffmpegPath || process.env.SHORTMAKER_FFMPEG || fromPackage("ffmpeg-static") || "ffmpeg";
-  const ffprobe =
-    settings.ffprobePath || process.env.SHORTMAKER_FFPROBE || fromPackage("ffprobe-static") || "ffprobe";
+  const ffmpeg = pickTool("ffmpeg", "ffmpeg-static", settings.ffmpegPath || process.env.SHORTMAKER_FFMPEG);
+  const ffprobe = pickTool("ffprobe", "ffprobe-static", settings.ffprobePath || process.env.SHORTMAKER_FFPROBE);
   return { ffmpeg, ffprobe };
 }
 

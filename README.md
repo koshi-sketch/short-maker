@@ -32,6 +32,9 @@ cd short-maker
 
 # 3. 部品を入れる（Electron と ffmpeg もここで入る。数分かかる）
 npm install
+#    同梱の ffprobe は Intel 用なので、Rosetta の無い Apple シリコンの Mac では動かない。
+#    そのときは Homebrew の ffmpeg を入れておけば、自動でそちらを使う
+brew install ffmpeg
 
 # 4. Claude を使うなら（ブラウザでログイン）。ほかの AI を使うなら下の「AI の切り替え」へ
 brew install anthropics/tap/ant

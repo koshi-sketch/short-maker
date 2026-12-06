@@ -40,7 +40,12 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
 
 ## いまの状態
 
-- 最初はクラウド（Linux）で作って、テストはすべてそこで通した。**Mac ではまだ動かしていない**
-- Mac で確かめたいこと：`npm install` と起動、書き出し（libx264 / h264_videotoolbox）、HEIC の写真、iPhone の HDR 動画、
-  ヒラギノでのテロップ表示、VOICEVOX アプリとの接続、safeStorage（キーチェーン）
+- 最初はクラウド（Linux）で作って、テストはすべてそこで通した
+- Mac mini（Apple シリコン・macOS 27・Rosetta なし）で確かめた（2026-12-06）：`npm start` で起動、test:render / test:ai / npm test（1〜8）がすべて通る、
+  ヒラギノでのテロップ表示、書き出し（同梱 ffmpeg 6.0 の libx264。h264_videotoolbox もこの Mac で使える）
+  - Electron 本体は最初の `npm start` で自動でダウンロードされる
+  - ffprobe-static の darwin/arm64 は中身が Intel 用で、Rosetta が無いと動かない（spawn エラー -86）。
+    `render.js` の `tools()` は、設定・環境変数の指定が無ければ 同梱 → Homebrew → PATH の順に「実際に動くもの」を選ぶようにした
+- Mac でまだ確かめていないこと：HEIC の写真、iPhone の HDR 動画（Homebrew の ffmpeg には zscale が無いが、HDR 変換は同梱 ffmpeg で行う）、
+  本物の VOICEVOX アプリとの接続、safeStorage（キーチェーン）
 - 本物の ChatGPT・Gemini の API にはまだつないでいない（偽のサーバーでのみ確認）
