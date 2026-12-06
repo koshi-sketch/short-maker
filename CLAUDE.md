@@ -46,6 +46,9 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   - Electron 本体は最初の `npm start` で自動でダウンロードされる
   - ffprobe-static の darwin/arm64 は中身が Intel 用で、Rosetta が無いと動かない（spawn エラー -86）。
     `render.js` の `tools()` は、設定・環境変数の指定が無ければ 同梱 → Homebrew → PATH の順に「実際に動くもの」を選ぶようにした
-- Mac でまだ確かめていないこと：HEIC の写真、iPhone の HDR 動画（Homebrew の ffmpeg には zscale が無いが、HDR 変換は同梱 ffmpeg で行う）、
-  本物の VOICEVOX アプリとの接続、safeStorage（キーチェーン）
-- 本物の ChatGPT・Gemini の API にはまだつないでいない（偽のサーバーでのみ確認）
+- 実素材でも確かめた（2026-12-06）：iPhone の縦動画（HEVC・回転情報 -90°、4K 24fps も）と HEIC（Display P3・タイル分割）を 5 カットで書き出し、
+  向き・色とも元と同じ。HEIC（3:4）は中央を 9:16 に切り出す
+- safeStorage（キーチェーン）：Gemini のキーが `enc` で保存され、再起動後も読める。ただし Electron 45 で `safeStorage.decryptString` が非推奨の警告を出す（いまは動く）
+- 本物の Gemini API：「一覧を取得」（49 件）と、文章からのテロップの出方づくりが通った。モデルは空のまま → `gemini-3.8-flash` を自動で選んで保存
+- Mac でまだ確かめていないこと：iPhone の HDR 動画（手元の素材はすべて SDR だった。Homebrew の ffmpeg には zscale が無いが、HDR 変換は同梱 ffmpeg で行う）、
+  本物の VOICEVOX アプリとの接続、本物の ChatGPT・Claude の API
