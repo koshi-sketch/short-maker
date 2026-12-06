@@ -26,6 +26,7 @@
 - `src/main/render.js` … Electron に依存しない書き出し。`plan`（素材の情報取得・ナレーション合成・長さ決め）→ 画面側がテロップのコマを PNG で書く → `compose`
   - ffmpeg は 2 回に分ける：音（ナレーション・BGM のダッキング・効果音・元の音 → mix.wav）→ 映像（切り出し + テロップ重ね + mix.wav → mp4）
   - 1 つのグラフにまとめると ffmpeg 7 で時々止まったため分けた。45 秒進まなければ止めて 1 回だけやり直す
+  - mix.wav ができたら全体の大きさを測り（loudnorm の測定）、一律に上げ下げして -14 LUFS にそろえる。はみ出す山は alimiter で -1.5 dBFS に抑える。無音ならそのまま
   - HDR（HLG/PQ）は SDR に変換、HEIC は macOS の `sips` で JPEG に変換。libx264 が無ければ h264_videotoolbox
   - `tools()` は動く ffprobe が無ければ ffprobe の代わりに ffmpeg を返し、`probe()` は `ffmpeg -i` の表示を読む（`-version` の 1 行目で見分ける）
 - `src/shared/telop.js` … テロップの出方の形式（`TelopFX`）。main と画面の両方で使う。AI の出力は `normalizeSpec` で丸めてから使う
@@ -84,4 +85,7 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   `npm test` を書き出したアプリで回すと、アプリをテスト用の ShortMaker フォルダに複製して起動し、設定の場所より同じフォルダが使われることも確かめる
   - この Mac の `~/Documents/ShortMaker/` に ShortMaker.app を入れた。開発版（`npm start`）も同じ `~/Documents/ShortMaker/` を使う
   - App Translocation の直し方（アプリだけ Finder で出し入れ）は実際には試していない
+- ユーザーが入れた BGM 47 曲・効果音 376 個でおまかせを本物の Gemini と VOICEVOX で確かめた（2026-12-07）：BGM「ヒダマリトロニカ」・効果音 3 か所を選び、約 20 秒を 39 秒で書き出し
+  - 音が -21 LUFS と小さかった → 書き出しの最後に -14 LUFS にそろえるようにした。同じ内容で作り直すと -13.9 LUFS、音の強弱の幅（LRA 6.2）は変わらない
+  - se/ に「〜 2.mp3」の重複が 56 個（中身は元と同じ）。ユーザーに消すか聞いている
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

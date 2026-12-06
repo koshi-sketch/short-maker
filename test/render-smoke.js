@@ -124,8 +124,12 @@ const fixtures = require("./fixtures.js");
       assert.strictEqual(info.height, 1920);
       assert.ok(info.hasAudio, "音声トラックがある");
       const dur = info.duration;
+      // 音の大きさは TARGET_LUFS（-14）にそろう。無音の動画はそのまま
+      const lufs = await render.measureLoudness(ffmpeg, file);
+      if (name === "音なし") assert.strictEqual(lufs, null);
+      else assert.ok(Math.abs(lufs - render.TARGET_LUFS) < 1.5, `音の大きさ ${lufs} LUFS`);
       assert.ok(Math.abs(dur - job.total) < 0.1, `長さ ${dur} != ${job.total}`);
-      console.log(`OK ${name}: ${job.cuts.map((c) => c.duration.toFixed(2)).join("+")} = ${dur.toFixed(2)}s`);
+      console.log(`OK ${name}: ${job.cuts.map((c) => c.duration.toFixed(2)).join("+")} = ${dur.toFixed(2)}s${lufs === null ? "（無音）" : `・${lufs.toFixed(1)} LUFS`}`);
       fs.rmSync(file);
     }
   } finally {

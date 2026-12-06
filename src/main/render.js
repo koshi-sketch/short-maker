@@ -17,6 +17,9 @@ const H = 1920;
 const FPS = 30;
 const NARRATION_LEAD = 0.25; // カット頭からナレーションが始まるまで
 const NARRATION_TAIL = 0.45; // ナレーションが終わってから次のカットまで
+// 書き出した動画の音の大きさ。TikTok・Reels・YouTube ショートでよく使われる大きさにそろえる
+const TARGET_LUFS = -14;
+const PEAK_LIMIT = 0.84; // 音の山の上限（-1.5 dBFS）
 
 const IMAGE_EXT = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".bmp", ".gif", ".tif", ".tiff"];
 
@@ -447,7 +450,7 @@ function buildAudioArgs(job) {
   if (narrMix) mix.push(narrMix);
 
   if (mix.length) {
-    fc.push(`${mix.join("")}amix=inputs=${mix.length}:normalize=0:duration=longest,apad,atrim=0:${total},alimiter=limit=0.95:level=0[aout]`);
+    fc.push(`${mix.join("")}amix=inputs=${mix.length}:normalize=0:duration=longest,apad,atrim=0:${total},alimiter=limit=0.95:level=0:latency=1[aout]`);
   } else {
     fc.push(`anullsrc=r=48000:cl=stereo,atrim=0:${total}[aout]`);
   }
@@ -455,6 +458,32 @@ function buildAudioArgs(job) {
   args.push("-filter_complex", fc.join(";\n"), "-map", "[aout]", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", "-t", total,
     "-progress", "pipe:1", "-nostats", path.join(job.dir, "mix.wav"));
   return args;
+}
+
+/** 音の大きさ（LUFS、全体の平均）を測る。無音なら null */
+async function measureLoudness(ffmpeg, file) {
+  const { stderr } = await run(ffmpeg, ["-hide_banner", "-nostdin", "-i", file, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"]);
+  const m = /\{[^{}]*"input_i"[^{}]*\}/.exec(String(stderr));
+  if (!m) return null;
+  const i = parseFloat(JSON.parse(m[0]).input_i); // 無音は "-inf"
+  return isFinite(i) && i > -70 ? i : null;
+}
+
+/**
+ * mix.wav 全体の大きさを TARGET_LUFS にそろえる。音量を一律に上げ下げし、はみ出す山だけ alimiter で抑える。
+ * そのままだとナレーション中心の動画は -21 LUFS ほどで、ほかのショート動画よりかなり小さく聞こえた
+ */
+async function normalizeLoudness(ffmpeg, job) {
+  const mix = path.join(job.dir, "mix.wav");
+  const measured = await measureLoudness(ffmpeg, mix);
+  if (measured === null) return null;
+  const gain = Math.max(-20, Math.min(20, TARGET_LUFS - measured));
+  const out = path.join(job.dir, "mix-loud.wav");
+  await run(ffmpeg, ["-hide_banner", "-y", "-nostdin", "-i", mix,
+    "-af", `volume=${gain.toFixed(2)}dB,alimiter=limit=${PEAK_LIMIT}:level=0:latency=1`,
+    "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", out]);
+  fs.renameSync(out, mix);
+  return { measured, gain };
 }
 
 const HDR_TO_SDR = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,";
@@ -580,7 +609,10 @@ async function compose(job, settings, onProgress = () => {}) {
   const videoArgs = buildVideoArgs(job, await pickVideoEncoder(ffmpeg), { tonemap: await canTonemap(ffmpeg) });
   fs.writeFileSync(path.join(job.dir, "ffmpeg-args.json"), JSON.stringify({ audio: audioArgs, video: videoArgs }, null, 1));
 
-  await runWithRetry(ffmpeg, audioArgs, job, "ffmpeg-audio.log", (p) => onProgress(p * 0.1));
+  await runWithRetry(ffmpeg, audioArgs, job, "ffmpeg-audio.log", (p) => onProgress(p * 0.08));
+  const loudness = await normalizeLoudness(ffmpeg, job);
+  fs.writeFileSync(path.join(job.dir, "loudness.json"), JSON.stringify({ target: TARGET_LUFS, ...loudness }));
+  onProgress(0.1);
   await runWithRetry(ffmpeg, videoArgs, job, "ffmpeg-video.log", (p) => onProgress(0.1 + p * 0.9));
   onProgress(1);
   return job.output;
@@ -597,6 +629,8 @@ module.exports = {
   FPS,
   tools,
   probe,
+  measureLoudness,
+  TARGET_LUFS,
   mediaType,
   plan,
   writeFrame,
