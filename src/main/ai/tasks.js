@@ -147,6 +147,7 @@ async function revise(cfg, { project, instruction, catalog }, onModelPicked) {
 
 返す JSON のルール:
 - cuts はすべてのカットを、今と同じ順番・同じ数で返す（カットの追加・削除・並べ替えはできない）。変えない項目は今の値のまま返す
+- telopText を書き換えるときは 2 行まで、1 行は全角 ${TelopFX.LINE_CHARS} 文字まで（英数字は 2 文字で全角 1 文字ぶん）。意味の切れ目で \\n を入れて改行する
 - telopStyle は「使えるテロップの出方」の id のどれか。用意された出方で足りないときだけ newStyles に新しい出方を作り、telopStyle に "new:<key>" と書く
 - se・bgm は「使える効果音」「使える BGM」の名前のどれか、または null（なし）。一覧にない名前は書かない
 - voiceId は「使える声」の id。カットの voiceId が null なら全体の声（voiceId）を使う
@@ -283,7 +284,8 @@ async function autoPlan(cfg, { request, materials, catalog, customStyles = [] },
 - cuts は動画の頭から順に並べたカット。material は使う素材の番号（素材一覧の番号）。合わない素材は使わなくてよい。長い動画は trimStart を変えて何回使ってもよい
 - 長さの指定がなければ、全体で 15〜30 秒、カットは 4〜8 個くらいにする。1 カットは 1.5〜5 秒
 - trimStart は動画のどこから使うか（秒）。そのカットの長さ分が素材の中に収まるようにする。写真は 0
-- telopText はそのカットのテロップ。短く（1 行 12 文字くらいまで、2 行まで。改行は \\n）。要らないカットは空文字
+- telopText はそのカットのテロップ。短く、2 行まで。1 行は全角 ${TelopFX.LINE_CHARS} 文字まで（英数字は 2 文字で全角 1 文字ぶん。fontScale を大きくした出方ならその分減らす）。
+  入りきらないと途中で折り返されて読みにくいので、意味の切れ目で \\n を入れて改行する。要らないカットは空文字
 - telopStyle は「使えるテロップの出方」の id。合うものが無いときだけ newStyles に作り、telopStyle に "new:<key>" と書く。全カットばらばらにせず、統一感を出す（強調したいカットだけ変える）
 - narrationText は読み上げる文（話し言葉で、1 カット 1〜2 文）。${voices.length ? "要らないカットは空文字" : "いまは VOICEVOX につながっていないので、すべて空文字にする"}
 - durationMode: ナレーションがあるカットは "auto"（読み終わる長さになる）。ないカットは "manual" にして duration（秒）を決める

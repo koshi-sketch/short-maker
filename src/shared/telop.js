@@ -223,24 +223,47 @@
 
   var NO_LINE_START = "、。，．,.！？!?）)」』】〉》ーぁぃぅぇぉっゃゅょァィゥェォッャュョ…";
 
+  /** 幅 maxWidth に収まるところで順に折り返す（行頭に来てはいけない文字は前の行に残す） */
+  function greedyLines(chars, widths, maxWidth) {
+    var out = [];
+    var line = [];
+    var width = 0;
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      if (line.length && width + widths[i] > maxWidth && NO_LINE_START.indexOf(ch) < 0) {
+        out.push(line);
+        line = [];
+        width = 0;
+      }
+      line.push(ch);
+      width += widths[i];
+    }
+    out.push(line);
+    return out;
+  }
+
   function wrapLines(ctx, text, maxWidth) {
     var out = [];
     String(text).split(/\r?\n/).forEach(function (para) {
       var chars = Array.from(para);
-      var line = [];
-      var width = 0;
-      for (var i = 0; i < chars.length; i++) {
-        var ch = chars[i];
-        var w = ctx.measureText(ch).width;
-        if (line.length && width + w > maxWidth && NO_LINE_START.indexOf(ch) < 0) {
-          out.push(line);
-          line = [];
-          width = 0;
+      var widths = chars.map(function (ch) {
+        return ctx.measureText(ch).width;
+      });
+      var lines = greedyLines(chars, widths, maxWidth);
+      // はみ出して折り返すときは、行の長さをそろえる（「名作スマートウォッ／チ」のように 1 文字だけ残る行を作らない）。
+      // 同じ行数で収まる、いちばん狭い幅を探す
+      if (lines.length > 1) {
+        var n = lines.length;
+        var total = widths.reduce(function (a, b) { return a + b; }, 0);
+        for (var w = total / n; w < maxWidth; w += total / n / 24) {
+          var even = greedyLines(chars, widths, w);
+          if (even.length <= n) {
+            lines = even;
+            break;
+          }
         }
-        line.push(ch);
-        width += w;
       }
-      out.push(line);
+      out.push.apply(out, lines);
     });
     return out;
   }
@@ -486,6 +509,8 @@
     entranceEnd: entranceEnd,
     isStatic: isStatic,
     drawFrame: drawFrame,
+    wrapLines: wrapLines,
+    LINE_CHARS: Math.floor((1080 * 0.86) / BASE_FONT_PX), // 標準の大きさで 1 行に入る全角の文字数
     previewLength: previewLength,
     charCount: function (text) {
       return Array.from(String(text || "").replace(/\r?\n/g, "")).length;

@@ -16,6 +16,18 @@ const fixtures = require("./fixtures.js");
   const vv = await mock.start();
   const { ffmpeg, ffprobe } = render.tools();
 
+  // テロップの折り返し：はみ出すときは行の長さをそろえ、1 文字だけの行を作らない（全角 96px・英数字 48px とみなす）
+  const TelopFX = require("../src/shared/telop.js");
+  const ctx = { measureText: (ch) => ({ width: /[ -~]/.test(ch) ? 48 : 96 }) };
+  const wrap = (text) => TelopFX.wrapLines(ctx, text, 1080 * 0.86).map((l) => l.join(""));
+  assert.strictEqual(TelopFX.LINE_CHARS, 9);
+  assert.deepStrictEqual(wrap("名作スマートウォッチ"), ["名作スマー", "トウォッチ"]);
+  assert.deepStrictEqual(wrap("軽くて最高の着け心地"), ["軽くて最高", "の着け心地"]);
+  assert.deepStrictEqual(wrap("レトロで洗練された"), ["レトロで洗練された"], "収まる行はそのまま");
+  assert.deepStrictEqual(wrap("見やすい！\n電子ペーパー画面"), ["見やすい！", "電子ペーパー画面"], "改行はそのまま");
+  assert.deepStrictEqual(wrap("これはとても長いテロップの例です。"), ["これはとても長い", "テロップの例です。"], "句点は行頭に来ない");
+  console.log("OK テロップの折り返し");
+
   // 声の一覧：talk と streaming_talk（VOICEVOX 0.26〜）は入れ、歌唱用は除く
   const voiceIds = (await require("../src/main/voicevox.js").listVoices(vv.url)).map((v) => v.id);
   assert.deepStrictEqual(voiceIds, [1, 2, 3, 4, 0]);
