@@ -25,7 +25,7 @@ const SPEC_SCHEMA = obj({
   from: obj({ opacity: NUM, x: NUM, y: NUM, scale: NUM, rotate: NUM, blur: NUM }),
   emphasis: obj({ type: { type: "string", enum: TelopFX.EMPHASIS }, amount: NUM }),
   exit: obj({ type: { type: "string", enum: TelopFX.EXITS }, duration: NUM }),
-  box: obj({ enabled: BOOL, color: STR, opacity: NUM, grow: BOOL, radius: NUM, borderColor: STR, borderWidth: NUM }),
+  box: obj({ enabled: BOOL, color: STR, opacity: NUM, grow: BOOL, radius: NUM, borderColor: STR, borderWidth: NUM, shape: { type: "string", enum: TelopFX.BOX_SHAPES }, skew: NUM }),
   style: obj({
     color: STR,
     color2: STR,
@@ -34,8 +34,11 @@ const SPEC_SCHEMA = obj({
     outerStrokeColor: STR,
     outerStrokeWidth: NUM,
     fontScale: NUM,
+    font: { type: "string", enum: TelopFX.FONT_NAMES },
     position: { type: "string", enum: TelopFX.POSITIONS },
     shadow: BOOL,
+    glowColor: STR,
+    glowSize: NUM,
     accentColor: STR,
     accentScale: NUM,
     subColor: STR,
@@ -54,13 +57,15 @@ const SPEC_GUIDE = `テロップの出方は次の JSON で表す（画面は 10
   - scale: 大きさの倍率（1 が通常。0.3 なら小さい所から、2 なら大きい所から）
   - rotate: 回転角度（度）
   - blur: ぼかしの強さ（px、0〜60）
-- emphasis: 登場し終えた後の動き。none / shake（揺れて止まる。amount は揺れ幅 px）/ pulse（ゆっくり脈打つ。amount 10〜30 程度）/ float（ふわふわ上下。amount は振れ幅 px）
+- emphasis: 登場し終えた後の動き。none / shake（揺れて止まる。amount は揺れ幅 px）/ pulse（ゆっくり脈打つ。amount 10〜30 程度）/ float（ふわふわ上下。amount は振れ幅 px）/ blink（点滅。セールや「残りわずか」向け。amount は使わない）
 - exit: カットの終わりの消え方。none / fade / slideDown / zoomOut。duration は消えるのにかける秒
 - box: 文字の後ろの帯・札。enabled、color（#rrggbb）、opacity（0〜1）、grow（true なら帯が左から伸びてから文字が出る）、
-  radius（角の丸み 0〜1。0.5 以上でほぼ丸い端）、borderColor（枠線の色）、borderWidth（枠線の太さ 0〜20、0 で枠なし）
+  radius（角の丸み 0〜1。0.5 以上でほぼ丸い端）、borderColor（枠線の色）、borderWidth（枠線の太さ 0〜20、0 で枠なし）、
+  shape（rect / bubble。bubble は下に吹き出しのしっぽが付く。口コミやセリフ向け）、skew（帯を斜めにする角度 -30〜30。セール帯なら -14 くらい）
 - style: color（文字色 #rrggbb）、color2（文字の下側の色。上の color から下へ変わるグラデーション。"" ならなし）、
   strokeColor（フチの色）、strokeWidth（フチの太さ 0〜30、0 でフチなし）、outerStrokeColor・outerStrokeWidth（フチのさらに外側のフチ。二重フチ。0 でなし）、
-  fontScale（文字の大きさ 0.4〜2.5、1 が標準）、position（bottom / center / top）、shadow（影）、
+  fontScale（文字の大きさ 0.4〜2.5、1 が標準）、font（gothic: ゴシック / mincho: 明朝。高級感 / maru: 丸ゴシック。かわいい）、
+  position（bottom / center / top）、shadow（影）、glowColor・glowSize（光る文字。ネオン風。glowSize 0〜60、0 で光らない）、
   accentColor・accentScale（**強調** の文字の色と大きさの倍率 1〜2.5）、subColor（~~打ち消し~~ の文字の色。"" なら color と同じ）、badgeColor（[バッジ] の札の色）
 
 テロップの文言の中では次の飾りが使える（値段や割引を見せるとき。TikTok Shop の商品紹介のような見せ方）:

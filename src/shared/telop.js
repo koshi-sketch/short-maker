@@ -17,11 +17,19 @@
 
   var FONT_FAMILY =
     '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic", sans-serif';
+  // 書体：gothic（ゴシック）/ mincho（明朝。高級感）/ maru（丸ゴシック。かわいい）。Mac はヒラギノ、無ければ近いものへ
+  var FONTS = {
+    gothic: FONT_FAMILY,
+    mincho: '"Hiragino Mincho ProN", "Noto Serif CJK JP", "Noto Serif JP", "Yu Mincho", serif',
+    maru: '"Hiragino Maru Gothic ProN", "Hiragino Maru Gothic Pro", "M PLUS Rounded 1c", "Kosugi Maru", ' + FONT_FAMILY.replace(/, sans-serif$/, "") + ", sans-serif",
+  };
+  var FONT_NAMES = ["gothic", "mincho", "maru"];
+  var BOX_SHAPES = ["rect", "bubble"];
   var BASE_FONT_PX = 96;
   var TELOP_DELAY = 0.1; // カットが始まってからテロップが動き出すまで（秒）
 
   var EASINGS = ["linear", "easeOut", "easeInOut", "back", "elastic", "bounce"];
-  var EMPHASIS = ["none", "shake", "pulse", "float"];
+  var EMPHASIS = ["none", "shake", "pulse", "float", "blink"];
   var EXITS = ["none", "fade", "slideDown", "zoomOut"];
   var POSITIONS = ["bottom", "center", "top"];
 
@@ -33,7 +41,11 @@
     from: { opacity: 0, x: 0, y: 0, scale: 1, rotate: 0, blur: 0 },
     emphasis: { type: "none", amount: 0 },
     exit: { type: "none", duration: 0.25 },
-    box: { enabled: false, color: "#000000", opacity: 0.6, grow: false, radius: 0.18, borderColor: "#ffffff", borderWidth: 0 },
+    box: {
+      enabled: false, color: "#000000", opacity: 0.6, grow: false, radius: 0.18, borderColor: "#ffffff", borderWidth: 0,
+      shape: "rect", // bubble なら下に吹き出しのしっぽ
+      skew: 0, // 帯を斜めにする角度（度）
+    },
     style: {
       color: "#ffffff",
       color2: "", // 下に向かって変わる色（空ならグラデーションなし）
@@ -42,8 +54,11 @@
       outerStrokeColor: "#000000", // フチの外側のもう 1 本のフチ（二重フチ）
       outerStrokeWidth: 0,
       fontScale: 1,
+      font: "gothic",
       position: "bottom",
       shadow: true,
+      glowColor: "#00e5ff", // 光る文字（ネオン）。glowSize が 0 なら光らない
+      glowSize: 0,
       // 文言の中の飾り：**強調** / ~~打ち消し~~ / [バッジ]
       accentColor: "#ffe14d",
       accentScale: 1.4,
@@ -206,6 +221,151 @@
         box: { enabled: true, color: "#ffe14d", opacity: 1, grow: true, radius: 0.5 },
         style: { color: "#e60012", strokeWidth: 0, shadow: false, fontScale: 0.85, position: "bottom", accentColor: "#e60012", accentScale: 1.5 },
       }),
+    },    // ── バラエティ・SNS でよく見る定番 ──
+    {
+      id: "aori",
+      name: "あおり",
+      sample: "まさかの**結果**に…!?",
+      spec: spec({
+        unit: "line",
+        duration: 0.3,
+        easing: "easeOut",
+        from: { opacity: 0, scale: 2.4 },
+        emphasis: { type: "shake", amount: 10 },
+        style: {
+          color: "#ffffff", strokeColor: "#e60012", strokeWidth: 10, outerStrokeColor: "#ffffff", outerStrokeWidth: 7,
+          fontScale: 1.2, position: "center", accentColor: "#ffe14d", accentScale: 1.3,
+        },
+      }),
+    },
+    {
+      id: "comment",
+      name: "コメントフォロー",
+      sample: "え、**めっちゃ軽い**！",
+      spec: spec({
+        unit: "char",
+        stagger: 0.03,
+        duration: 0.2,
+        easing: "back",
+        from: { opacity: 0, scale: 0.4 },
+        style: {
+          color: "#ffffff", strokeColor: "#ff4f9a", strokeWidth: 9, fontScale: 0.75, position: "bottom",
+          accentColor: "#fff35c", accentScale: 1.15,
+        },
+      }),
+    },
+    {
+      id: "neon",
+      name: "ネオン",
+      sample: "**NEW** ARRIVAL",
+      spec: spec({
+        unit: "char",
+        stagger: 0.05,
+        duration: 0.25,
+        easing: "linear",
+        from: { opacity: 0 },
+        emphasis: { type: "pulse", amount: 8 },
+        style: {
+          color: "#ffffff", strokeColor: "#00c8ff", strokeWidth: 3, shadow: false, glowColor: "#00e5ff", glowSize: 26,
+          fontScale: 1, position: "center", accentColor: "#ff6fe8", accentScale: 1.1,
+        },
+      }),
+    },
+    {
+      id: "gold",
+      name: "高級感ゴールド",
+      sample: "**至高**の一本",
+      spec: spec({
+        unit: "line",
+        duration: 1,
+        easing: "easeOut",
+        from: { opacity: 0, blur: 18, scale: 1.08 },
+        style: {
+          color: "#fff4c2", color2: "#c8961e", strokeColor: "#2b1d00", strokeWidth: 4, font: "mincho",
+          fontScale: 1.1, position: "center", accentColor: "#ffe08a", accentScale: 1.3,
+        },
+      }),
+    },
+    {
+      id: "ranking",
+      name: "ランキング",
+      sample: "[第1位] 神コスパ\n**美容液**",
+      spec: spec({
+        unit: "line",
+        duration: 0.4,
+        easing: "back",
+        from: { opacity: 0, x: 300 },
+        style: {
+          color: "#ffffff", strokeColor: "#1a1a1a", strokeWidth: 9, fontScale: 1, position: "top",
+          accentColor: "#ffd23f", accentScale: 1.35, badgeColor: "#c9961a",
+        },
+      }),
+    },
+    {
+      id: "review",
+      name: "口コミ吹き出し",
+      sample: "**★★★★★**\n毎日使ってます！",
+      spec: spec({
+        unit: "line",
+        duration: 0.4,
+        easing: "back",
+        from: { opacity: 0, scale: 0.5, y: 30 },
+        box: { enabled: true, color: "#ffffff", opacity: 0.96, radius: 0.4, shape: "bubble" },
+        style: {
+          color: "#333333", strokeWidth: 0, shadow: false, fontScale: 0.8, position: "center",
+          accentColor: "#ffb400", accentScale: 1.1,
+        },
+      }),
+    },
+    {
+      id: "timeSale",
+      name: "タイムセール帯",
+      sample: "タイムセール **本日限り**",
+      spec: spec({
+        unit: "line",
+        duration: 0.3,
+        easing: "easeOut",
+        from: { opacity: 0, x: -500 },
+        emphasis: { type: "blink" },
+        box: { enabled: true, color: "#e60012", opacity: 1, radius: 0.04, skew: -14, borderColor: "#ffe14d", borderWidth: 5 },
+        style: {
+          color: "#ffffff", strokeWidth: 0, shadow: false, fontScale: 0.9, position: "top",
+          accentColor: "#ffe14d", accentScale: 1.15,
+        },
+      }),
+    },
+    {
+      id: "kawaii",
+      name: "かわいい",
+      sample: "ぷるぷる**うるツヤ**肌",
+      spec: spec({
+        unit: "char",
+        stagger: 0.05,
+        duration: 0.45,
+        easing: "elastic",
+        from: { opacity: 0, scale: 0.2 },
+        emphasis: { type: "float", amount: 8 },
+        style: {
+          color: "#ff6fae", strokeColor: "#ffffff", strokeWidth: 10, outerStrokeColor: "#ff9ccb", outerStrokeWidth: 4,
+          font: "maru", fontScale: 0.95, position: "bottom", accentColor: "#ff3d8b", accentScale: 1.2,
+        },
+      }),
+    },
+    {
+      id: "kaisetsu",
+      name: "解説帯",
+      sample: "**ポイント**　汗に強い処方",
+      spec: spec({
+        unit: "line",
+        duration: 0.35,
+        easing: "easeOut",
+        from: { opacity: 0, x: -60 },
+        box: { enabled: true, color: "#0b2a5b", opacity: 0.92, grow: true, radius: 0.06, borderColor: "#4fc3ff", borderWidth: 3 },
+        style: {
+          color: "#ffffff", strokeWidth: 0, shadow: false, fontScale: 0.75, position: "bottom",
+          accentColor: "#ffe14d", accentScale: 1,
+        },
+      }),
     },
   ];
 
@@ -263,6 +423,8 @@
         radius: num(b.radius, d.box.radius, 0, 1),
         borderColor: color(b.borderColor, d.box.borderColor),
         borderWidth: num(b.borderWidth, d.box.borderWidth, 0, 20),
+        shape: pick(b.shape, BOX_SHAPES, d.box.shape),
+        skew: num(b.skew, d.box.skew, -30, 30),
       },
       style: {
         color: color(st.color, d.style.color),
@@ -272,8 +434,11 @@
         outerStrokeColor: color(st.outerStrokeColor, d.style.outerStrokeColor),
         outerStrokeWidth: num(st.outerStrokeWidth, d.style.outerStrokeWidth, 0, 30),
         fontScale: num(st.fontScale, d.style.fontScale, 0.4, 2.5),
+        font: pick(st.font, FONT_NAMES, d.style.font),
         position: pick(st.position, POSITIONS, d.style.position),
         shadow: bool(st.shadow, d.style.shadow),
+        glowColor: color(st.glowColor, d.style.glowColor),
+        glowSize: num(st.glowSize, d.style.glowSize, 0, 60),
         accentColor: color(st.accentColor, d.style.accentColor),
         accentScale: num(st.accentScale, d.style.accentScale, 1, 2.5),
         subColor: color(st.subColor, ""),
@@ -319,36 +484,61 @@
 
   // ── レイアウト ────────────────────────────────────────
 
+  var HANG = "、。，．,.";
   var NO_LINE_START = "、。，．,.！？!?）)」』】〉》ーぁぃぅぇぉっゃゅょァィゥェォッャュョ…";
 
   /** 幅 maxWidth に収まるところで順に折り返す（行頭に来てはいけない文字は前の行に残す） */
-  function greedyLines(chars, widths, maxWidth) {
+  /** glue[i] が true なら i 文字目の前では折り返さない（**強調** などのまとまりを分けない） */
+  function greedyLines(chars, widths, maxWidth, glue) {
     var out = [];
-    var line = [];
+    var line = []; // 文字の番号
     var width = 0;
+    function sum(idx) {
+      return idx.reduce(function (a, j) { return a + widths[j]; }, 0);
+    }
+    function stuck(k) {
+      return NO_LINE_START.indexOf(chars[k]) >= 0 || Boolean(glue && glue[k]);
+    }
     for (var i = 0; i < chars.length; i++) {
-      var ch = chars[i];
-      if (line.length && width + widths[i] > maxWidth && NO_LINE_START.indexOf(ch) < 0) {
-        out.push(line);
-        line = [];
-        width = 0;
+      // 空白と句読点（、。）ははみ出しても行末に残す（ぶら下げ）。空白なら次の文字で、空白のあとから折り返す
+      if (line.length && width + widths[i] > maxWidth && !/\s/.test(chars[i]) && HANG.indexOf(chars[i]) < 0) {
+        var cut = line.length;
+        // 空白があれば、いちばん後ろの空白のあとで折り返す（「タイムセー／ル」のように言葉の途中で切らない）
+        for (var j = line.length - 1; j > 0; j--) {
+          if (/\s/.test(chars[line[j]])) {
+            cut = j + 1;
+            break;
+          }
+        }
+        // 行頭に来てはいけない文字（「…」「！」など）は、前の文字ごと次の行へ送る
+        while (cut > 1 && stuck(cut < line.length ? line[cut] : i)) cut--;
+        if (cut === 1 && stuck(cut < line.length ? line[cut] : i)) cut = line.length; // 送れないときはそのまま
+        if (cut > 0) {
+          out.push(line.slice(0, cut));
+          line = line.slice(cut);
+          width = sum(line);
+        }
       }
-      line.push(ch);
+      line.push(i);
       width += widths[i];
     }
     out.push(line);
-    return out;
+    return out.map(function (l) {
+      return l.map(function (j) { return chars[j]; });
+    });
   }
 
   /** はみ出して折り返すときは、同じ行数で収まるいちばん狭い幅で折り返して行の長さをそろえる */
-  function balancedLines(chars, widths, maxWidth) {
-    var lines = greedyLines(chars, widths, maxWidth);
-    // 「名作スマートウォッ／チ」のように 1 文字だけ残る行を作らない
-    if (lines.length > 1) {
+  function balancedLines(chars, widths, maxWidth, glue) {
+    var lines = greedyLines(chars, widths, maxWidth, glue);
+    // 「名作スマートウォッ／チ」のように 1 文字だけ残る行を作らない。
+    // 空白で区切った文は、空白のところで折り返した結果をそのまま使う（そろえると言葉の途中で切れるため）
+    var spaced = chars.some(function (ch, i) { return i > 0 && /\s/.test(ch); });
+    if (lines.length > 1 && !spaced) {
       var n = lines.length;
       var total = widths.reduce(function (a, b) { return a + b; }, 0);
       for (var w = total / n; w < maxWidth; w += total / n / 24) {
-        var even = greedyLines(chars, widths, w);
+        var even = greedyLines(chars, widths, w, glue);
         if (even.length <= n) {
           lines = even;
           break;
@@ -393,9 +583,9 @@
       var m;
       MARK_RE.lastIndex = 0;
       function push(str, kind) {
-        if (kind === "b") run++;
+        if (kind !== "n") run++;
         Array.from(str).forEach(function (ch) {
-          out.push({ ch: ch, kind: kind, run: kind === "b" ? run : 0 });
+          out.push({ ch: ch, kind: kind, run: kind === "n" ? 0 : run });
         });
       }
       while ((m = MARK_RE.exec(para))) {
@@ -410,15 +600,16 @@
     });
   }
 
-  function fontOf(px) {
-    return "800 " + px + "px " + FONT_FAMILY;
+  function fontOf(px, s) {
+    var f = s ? s.style.font : "gothic";
+    return (f === "mincho" ? "700 " : "800 ") + px + "px " + FONTS[f];
   }
 
   function measureItems(ctx, items, px, s) {
     return items.map(function (it, i) {
       var sc = it.kind === "a" ? s.style.accentScale : KIND_SCALE[it.kind];
       var gpx = px * sc;
-      ctx.font = fontOf(gpx);
+      ctx.font = fontOf(gpx, s);
       var w = ctx.measureText(it.ch).width;
       var lpad = 0, rpad = 0;
       if (it.kind === "b") {
@@ -440,7 +631,8 @@
       lines = [];
       paras.forEach(function (items) {
         var ms = measureItems(ctx, items, px, s);
-        var ls = balancedLines(ms.map(function (m) { return m.it.ch; }), ms.map(function (m) { return m.w; }), maxWidth);
+        var glue = ms.map(function (m, i) { return i > 0 && m.it.run > 0 && m.it.run === ms[i - 1].it.run; });
+        var ls = balancedLines(ms.map(function (m) { return m.it.ch; }), ms.map(function (m) { return m.w; }), maxWidth, glue);
         // balancedLines は文字の並びを分けるだけなので、何文字目までがどの行かで測った結果を割り当て直す
         var k = 0;
         ls.forEach(function (l) {
@@ -465,6 +657,8 @@
     var y0 = top;
     lines.forEach(function (line, li) {
       var lw = line.reduce(function (a, m) { return a + m.w; }, 0);
+      // 行末の空白は幅に入れない（折り返した行が左に寄らないように）
+      for (var t = line.length - 1; t > 0 && /\s/.test(line[t].it.ch); t--) lw -= line[t].w;
       blockW = Math.max(blockW, lw);
       var x = (W - lw) / 2;
       var lh = lineHs[li];
@@ -526,6 +720,7 @@
     if (lt < 0) return true; // まだ何も出ていない
     var end = entranceEnd(s, charCount);
     if (lt < end) return false;
+    if (s.emphasis.type === "blink") return false;
     if (s.emphasis.type === "pulse" || s.emphasis.type === "float") return s.emphasis.amount === 0;
     if (s.emphasis.type === "shake" && lt < end + 0.8) return false;
     if (s.exit.type !== "none" && t > cutDuration - s.exit.duration) return false;
@@ -538,7 +733,7 @@
     var px = g.px;
     var k = px / BASE_FONT_PX;
     var st = s.style;
-    ctx.font = fontOf(px);
+    ctx.font = fontOf(px, s);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (g.badge) {
@@ -552,7 +747,16 @@
       ctx.fillText(g.ch, 0, 0);
       return;
     }
-    if (st.shadow) {
+    if (st.glowSize > 0) {
+      // 光る文字：光の色の影を 2 回重ねて、まわりをぼんやり光らせる
+      ctx.shadowColor = st.glowColor;
+      ctx.shadowBlur = st.glowSize * k * 1.6;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = st.glowColor;
+      ctx.fillText(g.ch, 0, 0);
+      ctx.fillText(g.ch, 0, 0);
+      ctx.shadowColor = "transparent";
+    } else if (st.shadow) {
       ctx.shadowColor = "rgba(0,0,0,0.55)";
       ctx.shadowBlur = px * 0.18;
       ctx.shadowOffsetY = px * 0.05;
@@ -604,6 +808,24 @@
     ctx.closePath();
   }
 
+  /** 帯の形。tail > 0 なら下の真ん中に吹き出しのしっぽ（帯が伸びる間はしっぽを出さない） */
+  function boxPath(ctx, x, y, w, h, r, tail) {
+    r = Math.min(r, h / 2, w / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    if (tail > 0 && w > tail * 3) {
+      var mx = x + w / 2;
+      ctx.lineTo(mx + tail * 0.6, y + h);
+      ctx.lineTo(mx, y + h + tail);
+      ctx.lineTo(mx - tail * 0.6, y + h);
+    }
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
   /**
    * テロップを1フレーム描く。
    * ctx: W×H の 2D コンテキスト（呼ぶ側でクリアしておく）
@@ -630,8 +852,9 @@
     var exitScale = s.exit.type === "zoomOut" ? 1 - 0.35 * exitQ : 1;
 
     // 強調（登場後）
-    var emX = 0, emY = 0, emScale = 1;
+    var emX = 0, emY = 0, emScale = 1, emAlpha = 1;
     var since = lt - end;
+    if (since > 0 && s.emphasis.type === "blink") emAlpha = Math.floor(since * 3.2) % 2 ? 0.25 : 1; // 点滅（1 秒に 1.6 回）
     if (since > 0 && s.emphasis.amount > 0) {
       var a = s.emphasis.amount * unitScale;
       if (s.emphasis.type === "shake") {
@@ -650,20 +873,29 @@
     ctx.translate(L.cx + emX, L.cy + emY + exitDy);
     ctx.scale(exitScale * emScale, exitScale * emScale);
     ctx.translate(-L.cx, -L.cy);
+    exitAlpha *= emAlpha;
     ctx.globalAlpha = exitAlpha;
 
     // 帯
     if (s.box.enabled) {
       var bp = s.box.grow ? Math.min(1, Math.max(0, lt / Math.max(lead, 0.01))) : Math.min(1, lt / 0.15);
       var bw = L.box.w * (s.box.grow ? ease("easeOut", bp) : 1);
+      ctx.save();
+      if (s.box.skew) {
+        // 斜めの帯：帯の中心を軸に横へずらす（文字はまっすぐのまま）
+        var tk = Math.tan((s.box.skew * Math.PI) / 180);
+        var bcy = L.box.y + L.box.h / 2;
+        ctx.transform(1, 0, -tk, 1, tk * bcy, 0);
+      }
       ctx.fillStyle = hexToRgba(s.box.color, s.box.opacity * (s.box.grow ? 1 : bp));
-      roundRect(ctx, L.box.x, L.box.y, bw, L.box.h, L.px * s.box.radius * 1.5);
+      boxPath(ctx, L.box.x, L.box.y, bw, L.box.h, L.px * s.box.radius * 1.5, s.box.shape === "bubble" ? L.px * 0.4 : 0);
       ctx.fill();
       if (s.box.borderWidth > 0) {
         ctx.lineWidth = s.box.borderWidth * unitScale;
         ctx.strokeStyle = hexToRgba(s.box.borderColor, s.box.grow ? 1 : bp);
         ctx.stroke();
       }
+      ctx.restore();
     }
 
     var textT = lt - lead;
@@ -735,6 +967,9 @@
     EMPHASIS: EMPHASIS,
     EXITS: EXITS,
     POSITIONS: POSITIONS,
+    FONT_NAMES: FONT_NAMES,
+    layout: layout, // テスト用（折り返しの確認）
+    BOX_SHAPES: BOX_SHAPES,
     TELOP_DELAY: TELOP_DELAY,
     normalizeSpec: normalizeSpec,
     prepared: prepared,

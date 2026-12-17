@@ -5,7 +5,7 @@
 
 ## 流れ（8 ステップ）
 
-1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 15 種 + 文章で指示して AI が作る）
+1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 24 種 + 文章で指示して AI が作る）
 → 4 BGM（ShortMaker フォルダの bgm/）→ 5 効果音（se/、カットごと）→ 6 ナレーション（VOICEVOX、カットごとに別の文）
 → 7 生成 → 8 レビューと修正（文章で指示 → AI が設定を書き換えて作り直す）
 
@@ -32,8 +32,13 @@
 - `src/shared/telop.js` … テロップの出方の形式（`TelopFX`）。main と画面の両方で使う。AI の出力は `normalizeSpec` で丸めてから使う
   - 文言の飾り：`**強調**`（style.accentColor・accentScale 倍）/ `~~打ち消し~~`（0.6 倍・subColor・badgeColor の線）/ `[バッジ]`（0.7 倍・badgeColor の札に白文字）。
     `parseRich` で文字ごとの種類に分け、大きさの違う文字は下をそろえる。`plainText` が記号を除いた文字（文字数・ナレーションへのコピー）
-  - style に color2（グラデーション）・outerStroke（二重フチ）、box に radius・borderColor・borderWidth（枠線）を足した
-  - プリセットの後半 5 種（priceBoom・saleTag・headCard・tsukkomi・coupon）は TikTok Shop の商品紹介風。`sample` は一覧のプレビューで、カットにテロップが無いときに出す文
+  - style に color2（グラデーション）・outerStroke（二重フチ）・font（gothic / mincho / maru）・glowColor・glowSize（光る文字）、
+    box に radius・borderColor・borderWidth（枠線）・shape（rect / bubble＝吹き出し）・skew（斜めの帯）、emphasis に blink（点滅）を足した
+  - 折り返し（`greedyLines`）：空白があれば空白のあとで切る（空白のある段落は長さをそろえない）、飾りのまとまり（`run`）は分けない、
+    行頭禁止の文字は前の文字ごと送る、句読点（、。）はぶら下げる
+  - プリセット 11〜15（priceBoom・saleTag・headCard・tsukkomi・coupon）は TikTok Shop の商品紹介風、
+    16〜24（aori・comment・neon・gold・ranking・review・timeSale・kawaii・kaisetsu）はバラエティ・SNS の定番。
+    `sample` は一覧のプレビューで、カットにテロップが無いときに出す文
 - `src/main/ai/` … AI の切り替え口
   - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
   - `claude.js`（@anthropic-ai/sdk、`claude-opus-5-5`）、`openai.js`（Responses API / 互換は Chat Completions）、`gemini.js`（generateContent）
@@ -95,5 +100,7 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   - se/ に「〜 2.mp3」の重複が 56 個（中身は元と同じ）あった → ユーザーの了承を得てゴミ箱に移した。残りは BGM 47 曲・効果音 320 個
 - TikTok Shop 風のテロップ（2026-12-17、クラウドで作って test:render / test:ai / npm test が通った）：
   ユーザーが #TikTokShopこれ買い のページを見せて「こんな感じのテロップも」と頼んだ。値段ドン・値札・見出し札・ツッコミ・クーポン帯と、文言の飾り 3 種を足した。
-  おまかせのカット数を 10 まで・画面で選べるようにした。Mac（ヒラギノ）での見え方はまだ確かめていない
+  おまかせのカット数を 10 まで・画面で選べるようにした。
+  続けて「もっと種類を」と頼まれ、バラエティ・SNS の定番 9 種と、書体・光る文字・吹き出し・斜めの帯・点滅を足した（TikTok のページは CAPTCHA が出たので、Web の定番テロップの情報から選んだ）。
+  Mac（ヒラギノ・丸ゴシック・明朝）での見え方はまだ確かめていない。クラウドには丸ゴシックが無く、普通のゴシックで出る
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

@@ -36,8 +36,24 @@ const fixtures = require("./fixtures.js");
   assert.strictEqual(sale.box.borderWidth, 6);
   assert.strictEqual(TelopFX.normalizeSpec({ style: { color2: "red", accentScale: 9 } }).style.color2, "", "色でない値はグラデーションなし");
   assert.strictEqual(TelopFX.normalizeSpec({ style: { accentScale: 9 } }).style.accentScale, 2.5);
-  assert.strictEqual(TelopFX.PRESETS.length, 15);
+  assert.strictEqual(TelopFX.PRESETS.length, 24);
+  assert.deepStrictEqual(TelopFX.normalizeSpec({ style: { font: "comic" }, box: { shape: "star", skew: 99 } }).box, { ...TelopFX.DEFAULT_SPEC.box, skew: 30 });
+  assert.strictEqual(TelopFX.normalizeSpec({ style: { font: "maru" } }).style.font, "maru");
+  assert.ok(!TelopFX.isStatic(TelopFX.presetById("timeSale").spec, 3, 5, 6), "点滅は止まらない");
   console.log("OK テロップの飾り");
+
+  // 折り返し：空白・強調のまとまり・行頭に来ない文字を考えて切る（大きさの違う文字は行ごとの x が戻る所を改行とみなす）
+  const mctx = { font: "", measureText(ch) { const px = +/([\d.]+)px/.exec(this.font)[1]; return { width: /[ -~]/.test(ch) ? px / 2 : px }; } };
+  const rows = (id, text) => {
+    const pr = TelopFX.presetById(id);
+    const L = TelopFX.layout(mctx, 540, 960, text || pr.sample, TelopFX.prepared(pr.spec));
+    const out = [[]];
+    L.chars.forEach((g, i) => { if (i && g.x < L.chars[i - 1].x) out.push([]); out[out.length - 1].push(g.ch); });
+    return out.map((r) => r.join("").trim());
+  };
+  assert.deepStrictEqual(rows("aori"), ["まさかの", "結果に…!?"], "「結果」を分けず、「…!?」を行頭に置かない");
+  assert.deepStrictEqual(rows("timeSale", "タイムセール **本日限り**"), ["タイムセール", "本日限り"], "空白のところで折り返す");
+  console.log("OK テロップの折り返し（飾りあり）");
 
   // ffprobe の無い Mac では ffmpeg で素材を調べる。ffprobe と同じ結果になるか（HDR の判定も）
   const hlg = path.join(out, "hlg.mp4");

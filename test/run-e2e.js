@@ -177,6 +177,7 @@ async function saveSettings(page) {
     assert.strictEqual((await page.innerText("#btn-make-style")).trim(), "Gemini で作る");
     await page.click('.card[data-style="saleTag"]'); // TikTok Shop 風の値札（強調・打ち消し・バッジ）
     await page.click(".cutlist .item >> nth=1");
+    await page.click('.card[data-style="timeSale"]'); // 斜めの帯・点滅
     await page.click('.card[data-style="charBounce"]');
     await page.click(".cutlist .item >> nth=2");
     await page.fill("#style-instruction", "くるっと回って黄色で出る");
