@@ -400,6 +400,7 @@ function viewTelop() {
     {},
     h("h2", {}, "2. テロップ文言"),
     h("p", { class: "lead" }, "カットごとに、画面に出す文字を入れます。改行するとテロップも改行します。空にするとそのカットはテロップなしです。"),
+    h("p", { class: "muted small" }, "飾り（値段や割引を見せるとき）：**259** で強調（色を変えて大きく）、~~3,518円~~ で打ち消し線、[-93%] で赤い札。「3. テロップの出方」の「価格ドン」「セール値札」などで映えます。"),
     p.cuts.length ? null : needCuts(),
     p.cuts.map((c, i) =>
       h(
@@ -480,7 +481,9 @@ function viewStyle() {
   };
   const card = (id, name, custom, onDelete) => {
     const cv = h("canvas", { width: 216, height: 384 });
-    addPreview(cv, text, () => styleSpec(id));
+    // 値段向けの出方は、カットにテロップが無いとき見本の文で見せる
+    const pr = custom ? null : TelopFX.presetById(id);
+    addPreview(cv, () => cut.telopText.trim() || (pr && pr.sample) || "テロップ", () => styleSpec(id));
     return h(
       "div",
       { class: `card${cut.telopStyle === id ? " active" : ""}${custom ? " custom" : ""}`, onclick: () => choose(id), title: name, "data-style": id },
@@ -696,7 +699,7 @@ function viewNarration() {
     ),
     p.cuts.length
       ? h("div", { class: "row", style: { margin: "14px 0" } },
-          h("button", { class: "small", onclick: () => { p.cuts.forEach((c) => { if (!c.narrationText.trim()) c.narrationText = c.telopText.replace(/\n/g, ""); }); changed(true); } }, "空のカットにテロップ文をコピー"))
+          h("button", { class: "small", onclick: () => { p.cuts.forEach((c) => { if (!c.narrationText.trim()) c.narrationText = TelopFX.plainText(c.telopText).replace(/\n/g, ""); }); changed(true); } }, "空のカットにテロップ文をコピー"))
       : needCuts(),
     p.cuts.map((c, i) =>
       h(
@@ -712,7 +715,7 @@ function viewNarration() {
           h(
             "div",
             { class: "row" },
-            h("button", { class: "small", onclick: () => { c.narrationText = c.telopText.replace(/\n/g, ""); changed(true); } }, "テロップ文をコピー"),
+            h("button", { class: "small", onclick: () => { c.narrationText = TelopFX.plainText(c.telopText).replace(/\n/g, ""); changed(true); } }, "テロップ文をコピー"),
             h("label", { style: { marginLeft: "8px" } }, "このカットの声"),
             voiceSelect(c.voiceId, (v) => { c.voiceId = v; changed(true); }, true),
             playButton("voice:" + i, () => previewVoice(c.narrationText.trim(), c.voiceId ?? p.narration.voiceId)()),
@@ -959,6 +962,12 @@ function openAuto() {
     "できた動画は「8. レビューと修正」で確認でき、文章で直せます。今の内容は置き換わります（「設定を1つ前に戻す」で戻せます）。",
   ];
 
+  const cutSel = h(
+    "select",
+    { id: "auto-cuts", disabled: false },
+    h("option", { value: "" }, "おまかせ（3〜10）"),
+    Array.from({ length: 10 }, (_, i) => h("option", { value: String(i + 1) }, `${i + 1} カット`)),
+  );
   const log = h("div", { class: "log hidden", id: "auto-log" });
   const runBtn = h("button", { class: "primary", id: "btn-auto-run" }, "作る");
   const cancelBtn = h("button", { onclick: close }, "閉じる");
@@ -970,7 +979,7 @@ function openAuto() {
     if (p.cuts.some((c) => c.media || c.telopText.trim() || c.narrationText.trim()) && !confirm("今の内容を、おまかせで作った内容に置き換えます。よろしいですか？")) return;
 
     running = true;
-    runBtn.disabled = pick.disabled = cancelBtn.disabled = request.disabled = true;
+    runBtn.disabled = pick.disabled = cancelBtn.disabled = request.disabled = cutSel.disabled = true;
     runBtn.replaceChildren(h("span", { class: "spin" }), " 作っています…");
     log.classList.remove("hidden");
     log.textContent = "";
@@ -979,10 +988,12 @@ function openAuto() {
       log.scrollTop = log.scrollHeight;
     });
     try {
-      const r = await api.auto.run({ request: text, paths: autoDraft.paths, customStyles: p.customStyles });
+      const n = Number(cutSel.value);
+      const req = n ? `${text}\n\n（カットは ${n} 個にする）` : text;
+      const r = await api.auto.run({ request: req, paths: autoDraft.paths, customStyles: p.customStyles });
       state.undo.push(JSON.parse(JSON.stringify(p)));
       const next = normalizeProject(r.project);
-      next.revisions = [{ instruction: "おまかせ: " + text, summary: r.summary, at: new Date().toISOString() }];
+      next.revisions = [{ instruction: "おまかせ: " + req, summary: r.summary, at: new Date().toISOString() }];
       state.project = next;
       state.render = null;
       changed();
@@ -993,7 +1004,7 @@ function openAuto() {
       await generate();
     } catch (e) {
       running = false;
-      runBtn.disabled = pick.disabled = cancelBtn.disabled = request.disabled = false;
+      runBtn.disabled = pick.disabled = cancelBtn.disabled = request.disabled = cutSel.disabled = false;
       runBtn.textContent = "作る";
       toast(e.message, true);
     } finally {
@@ -1007,6 +1018,7 @@ function openAuto() {
       { class: "dialog" },
       h("h2", {}, "おまかせで作る"),
       h("div", { class: "field" }, h("label", { for: "auto-request" }, "作りたい動画"), request),
+      h("div", { class: "field" }, h("label", { for: "auto-cuts" }, "カット数"), cutSel),
       h(
         "div",
         { class: "field" },

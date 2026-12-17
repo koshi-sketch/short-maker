@@ -152,7 +152,7 @@ async function saveSettings(page) {
 
     // 2. テロップ文言
     await page.click("#btn-next");
-    const texts = ["今日は\nテストの日", "縦の動画も入る", "写真にもテロップ！"];
+    const texts = ["~~3,518円~~ [-93%]\n**259**円", "縦の動画も入る", "写真にもテロップ！"];
     for (let i = 0; i < 3; i++) await page.fill(`textarea[data-cut="${i}"]`, texts[i]);
     await shot("2-telop");
 
@@ -175,7 +175,7 @@ async function saveSettings(page) {
     // 3. テロップの出方（プリセットと、Gemini で作るカスタム）
     await page.click("#btn-next");
     assert.strictEqual((await page.innerText("#btn-make-style")).trim(), "Gemini で作る");
-    await page.click('.card[data-style="pop"]');
+    await page.click('.card[data-style="saleTag"]'); // TikTok Shop 風の値札（強調・打ち消し・バッジ）
     await page.click(".cutlist .item >> nth=1");
     await page.click('.card[data-style="charBounce"]');
     await page.click(".cutlist .item >> nth=2");
@@ -260,6 +260,7 @@ async function saveSettings(page) {
     // おまかせ（全自動）：作りたい動画と素材 → AI が構成 → 生成 → レビュー
     await page.click("#btn-auto");
     await page.fill("#auto-request", "テスト用の短い紹介動画。明るく");
+    await page.selectOption("#auto-cuts", "2");
     await page.click("#btn-auto-pick");
     await page.waitForSelector("#auto-files:has-text('photo.jpg')");
     await shot("9-auto");
@@ -284,6 +285,7 @@ async function saveSettings(page) {
     assert.strictEqual(p3.cuts[1].telopStyle, "custom:" + p3.customStyles[1].id);
     assert.strictEqual(p3.revisions.length, 1);
     assert.match(p3.revisions[0].instruction, /^おまかせ: テスト用/);
+    assert.match(p3.revisions[0].instruction, /カットは 2 個にする/, "カット数の指定を AI への依頼に入れる");
     await checkVideo(p3.lastOutput, "auto");
     assert.deepStrictEqual(cl.requests[2], { provider: "claude", model: "claude-opus-5-5", images: 8 }, "素材の静止画を付けて頼んでいる");
 

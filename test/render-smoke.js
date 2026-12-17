@@ -28,6 +28,17 @@ const fixtures = require("./fixtures.js");
   assert.deepStrictEqual(wrap("これはとても長いテロップの例です。"), ["これはとても長い", "テロップの例です。"], "句点は行頭に来ない");
   console.log("OK テロップの折り返し");
 
+  // 文言の飾り（**強調** / ~~打ち消し~~ / [バッジ]）は記号を除いた文字で数える。閉じていない記号はそのまま
+  assert.strictEqual(TelopFX.plainText("~~3,518円~~ [-93%]\n**259**円"), "3,518円 -93%\n259円");
+  assert.strictEqual(TelopFX.charCount("**259**円"), 4);
+  assert.strictEqual(TelopFX.plainText("**閉じてない [も]"), "**閉じてない も");
+  const sale = TelopFX.presetById("saleTag").spec;
+  assert.strictEqual(sale.box.borderWidth, 6);
+  assert.strictEqual(TelopFX.normalizeSpec({ style: { color2: "red", accentScale: 9 } }).style.color2, "", "色でない値はグラデーションなし");
+  assert.strictEqual(TelopFX.normalizeSpec({ style: { accentScale: 9 } }).style.accentScale, 2.5);
+  assert.strictEqual(TelopFX.PRESETS.length, 15);
+  console.log("OK テロップの飾り");
+
   // ffprobe の無い Mac では ffmpeg で素材を調べる。ffprobe と同じ結果になるか（HDR の判定も）
   const hlg = path.join(out, "hlg.mp4");
   if (!fs.existsSync(hlg))

@@ -25,14 +25,21 @@ const SPEC_SCHEMA = obj({
   from: obj({ opacity: NUM, x: NUM, y: NUM, scale: NUM, rotate: NUM, blur: NUM }),
   emphasis: obj({ type: { type: "string", enum: TelopFX.EMPHASIS }, amount: NUM }),
   exit: obj({ type: { type: "string", enum: TelopFX.EXITS }, duration: NUM }),
-  box: obj({ enabled: BOOL, color: STR, opacity: NUM, grow: BOOL }),
+  box: obj({ enabled: BOOL, color: STR, opacity: NUM, grow: BOOL, radius: NUM, borderColor: STR, borderWidth: NUM }),
   style: obj({
     color: STR,
+    color2: STR,
     strokeColor: STR,
     strokeWidth: NUM,
+    outerStrokeColor: STR,
+    outerStrokeWidth: NUM,
     fontScale: NUM,
     position: { type: "string", enum: TelopFX.POSITIONS },
     shadow: BOOL,
+    accentColor: STR,
+    accentScale: NUM,
+    subColor: STR,
+    badgeColor: STR,
   }),
 });
 
@@ -49,8 +56,18 @@ const SPEC_GUIDE = `テロップの出方は次の JSON で表す（画面は 10
   - blur: ぼかしの強さ（px、0〜60）
 - emphasis: 登場し終えた後の動き。none / shake（揺れて止まる。amount は揺れ幅 px）/ pulse（ゆっくり脈打つ。amount 10〜30 程度）/ float（ふわふわ上下。amount は振れ幅 px）
 - exit: カットの終わりの消え方。none / fade / slideDown / zoomOut。duration は消えるのにかける秒
-- box: 文字の後ろの帯。enabled、color（#rrggbb）、opacity（0〜1）、grow（true なら帯が左から伸びてから文字が出る）
-- style: color（文字色 #rrggbb）、strokeColor（フチの色）、strokeWidth（フチの太さ 0〜30、0 でフチなし）、fontScale（文字の大きさ 0.4〜2.5、1 が標準）、position（bottom / center / top）、shadow（影）`;
+- box: 文字の後ろの帯・札。enabled、color（#rrggbb）、opacity（0〜1）、grow（true なら帯が左から伸びてから文字が出る）、
+  radius（角の丸み 0〜1。0.5 以上でほぼ丸い端）、borderColor（枠線の色）、borderWidth（枠線の太さ 0〜20、0 で枠なし）
+- style: color（文字色 #rrggbb）、color2（文字の下側の色。上の color から下へ変わるグラデーション。"" ならなし）、
+  strokeColor（フチの色）、strokeWidth（フチの太さ 0〜30、0 でフチなし）、outerStrokeColor・outerStrokeWidth（フチのさらに外側のフチ。二重フチ。0 でなし）、
+  fontScale（文字の大きさ 0.4〜2.5、1 が標準）、position（bottom / center / top）、shadow（影）、
+  accentColor・accentScale（**強調** の文字の色と大きさの倍率 1〜2.5）、subColor（~~打ち消し~~ の文字の色。"" なら color と同じ）、badgeColor（[バッジ] の札の色）
+
+テロップの文言の中では次の飾りが使える（値段や割引を見せるとき。TikTok Shop の商品紹介のような見せ方）:
+- **259** … 強調。accentColor の色で accentScale 倍の大きさ。値段の数字など
+- ~~3,518円~~ … 打ち消し。小さく打ち消し線つき。元の値段など
+- [-93%] … バッジ。badgeColor の札に白い文字。割引率や「TikTok限定」など
+例: "~~3,518円~~ [-93%]\n**259**円"`;
 
 // ── 1. テロップの出方を作る ─────────────────────────────
 
@@ -115,7 +132,7 @@ async function revise(cfg, { project, instruction, catalog }, onModelPicked) {
   const bgmByFile = new Map((catalog.bgm || []).map((b) => [b.file, b.name]));
   const seByFile = new Map((catalog.se || []).map((s) => [s.file, s.name]));
   const styles = [
-    ...TelopFX.PRESETS.map((p) => ({ id: p.id, name: p.name })),
+    ...TelopFX.PRESETS.map((p) => ({ id: p.id, name: p.name + (p.sample ? `（値段・割引向け。文言の例: ${JSON.stringify(p.sample)}）` : "") })),
     ...(project.customStyles || []).map((c) => ({ id: "custom:" + c.id, name: c.name })),
   ];
 
@@ -262,7 +279,7 @@ const AUTO_SCHEMA = obj({
   },
 });
 
-const MAX_CUTS = 40;
+const MAX_CUTS = 10; // おまかせで作るカットの上限（手で作るときは 40 まで）
 
 /**
  * request: やりたいこと（文章）, materials: auto.js の describe() の結果,
@@ -273,7 +290,7 @@ async function autoPlan(cfg, { request, materials, catalog, customStyles = [] },
   if (!materials || !materials.length) throw new Error("素材がありません");
   const voices = catalog.voices || [];
   const styles = [
-    ...TelopFX.PRESETS.map((p) => ({ id: p.id, name: p.name })),
+    ...TelopFX.PRESETS.map((p) => ({ id: p.id, name: p.name + (p.sample ? `（値段・割引向け。文言の例: ${JSON.stringify(p.sample)}）` : "") })),
     ...customStyles.map((c) => ({ id: "custom:" + c.id, name: c.name })),
   ];
 
@@ -282,7 +299,7 @@ async function autoPlan(cfg, { request, materials, catalog, customStyles = [] },
 
 返す JSON のルール:
 - cuts は動画の頭から順に並べたカット。material は使う素材の番号（素材一覧の番号）。合わない素材は使わなくてよい。長い動画は trimStart を変えて何回使ってもよい
-- 長さの指定がなければ、全体で 15〜30 秒、カットは 4〜8 個くらいにする。1 カットは 1.5〜5 秒
+- 長さの指定がなければ、全体で 15〜35 秒、カットは素材と内容に合わせて 3〜10 個にする（カット数の指定があればそれに従う。最大 10）。1 カットは 1.5〜5 秒
 - trimStart は動画のどこから使うか（秒）。そのカットの長さ分が素材の中に収まるようにする。写真は 0
 - telopText はそのカットのテロップ。短く、2 行まで。1 行は全角 ${TelopFX.LINE_CHARS} 文字まで（英数字は 2 文字で全角 1 文字ぶん。fontScale を大きくした出方ならその分減らす）。
   入りきらないと途中で折り返されて読みにくいので、意味の切れ目で \\n を入れて改行する。要らないカットは空文字

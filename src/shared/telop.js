@@ -33,14 +33,22 @@
     from: { opacity: 0, x: 0, y: 0, scale: 1, rotate: 0, blur: 0 },
     emphasis: { type: "none", amount: 0 },
     exit: { type: "none", duration: 0.25 },
-    box: { enabled: false, color: "#000000", opacity: 0.6, grow: false },
+    box: { enabled: false, color: "#000000", opacity: 0.6, grow: false, radius: 0.18, borderColor: "#ffffff", borderWidth: 0 },
     style: {
       color: "#ffffff",
+      color2: "", // 下に向かって変わる色（空ならグラデーションなし）
       strokeColor: "#000000",
       strokeWidth: 10,
+      outerStrokeColor: "#000000", // フチの外側のもう 1 本のフチ（二重フチ）
+      outerStrokeWidth: 0,
       fontScale: 1,
       position: "bottom",
       shadow: true,
+      // 文言の中の飾り：**強調** / ~~打ち消し~~ / [バッジ]
+      accentColor: "#ffe14d",
+      accentScale: 1.4,
+      subColor: "", // 打ち消しの文字色（空なら color と同じ）
+      badgeColor: "#e60012",
     },
   };
 
@@ -119,6 +127,86 @@
         style: { strokeWidth: 0, shadow: false },
       }),
     },
+    // ── TikTok Shop 風（値段・割引の訴求）。sample は一覧のプレビューで、カットにテロップが無いときに出す文 ──
+    {
+      id: "priceBoom",
+      name: "価格ドン",
+      sample: "**259**円",
+      spec: spec({
+        unit: "line",
+        duration: 0.35,
+        easing: "back",
+        from: { opacity: 0, scale: 0.2 },
+        emphasis: { type: "shake", amount: 12 },
+        style: {
+          color: "#ff2a1f", color2: "#c00000", strokeColor: "#ffe14d", strokeWidth: 9,
+          outerStrokeColor: "#3a0000", outerStrokeWidth: 5, fontScale: 1.9, position: "center",
+          accentColor: "#ff2a1f", accentScale: 1.35,
+        },
+      }),
+    },
+    {
+      id: "saleTag",
+      name: "セール値札",
+      sample: "~~3,518円~~ [-93%]\n**259**円",
+      spec: spec({
+        unit: "line",
+        duration: 0.4,
+        easing: "back",
+        from: { opacity: 0, scale: 0.6, rotate: -6 },
+        box: { enabled: true, color: "#ffffff", opacity: 1, radius: 0.15, borderColor: "#e60012", borderWidth: 6 },
+        style: {
+          color: "#e60012", strokeWidth: 0, shadow: false, fontScale: 1.1, position: "top",
+          accentColor: "#e60012", accentScale: 1.6, subColor: "#333333", badgeColor: "#e60012",
+        },
+      }),
+    },
+    {
+      id: "headCard",
+      name: "白い見出し札",
+      sample: "[TikTok限定]\n**秋冬**の新作パーカー",
+      spec: spec({
+        unit: "line",
+        duration: 0.4,
+        easing: "easeOut",
+        from: { opacity: 0, y: -60 },
+        box: { enabled: true, color: "#ffffff", opacity: 0.95, radius: 0.12 },
+        style: {
+          color: "#1a1a1a", strokeWidth: 0, shadow: false, fontScale: 0.8, position: "top",
+          accentColor: "#e60012", accentScale: 1.15, badgeColor: "#e60012",
+        },
+      }),
+    },
+    {
+      id: "tsukkomi",
+      name: "ツッコミ",
+      sample: "え？**200円**で\nこんなに入ってるの！",
+      spec: spec({
+        unit: "char",
+        stagger: 0.04,
+        duration: 0.35,
+        easing: "back",
+        from: { opacity: 0, y: -40, scale: 0.6 },
+        style: {
+          color: "#6a2cd6", strokeColor: "#ffffff", strokeWidth: 12, outerStrokeColor: "#4a1aa0", outerStrokeWidth: 3,
+          fontScale: 0.9, position: "top", accentColor: "#e60012", accentScale: 1.2,
+        },
+      }),
+    },
+    {
+      id: "coupon",
+      name: "クーポン帯",
+      sample: "クーポン適用後 **594**円",
+      spec: spec({
+        unit: "line",
+        duration: 0.35,
+        easing: "easeOut",
+        from: { opacity: 0, x: -40 },
+        emphasis: { type: "pulse", amount: 12 },
+        box: { enabled: true, color: "#ffe14d", opacity: 1, grow: true, radius: 0.5 },
+        style: { color: "#e60012", strokeWidth: 0, shadow: false, fontScale: 0.85, position: "bottom", accentColor: "#e60012", accentScale: 1.5 },
+      }),
+    },
   ];
 
   // ── 値の検証と丸め ─────────────────────────────────────
@@ -172,14 +260,24 @@
         color: color(b.color, d.box.color),
         opacity: num(b.opacity, d.box.opacity, 0, 1),
         grow: bool(b.grow, d.box.grow),
+        radius: num(b.radius, d.box.radius, 0, 1),
+        borderColor: color(b.borderColor, d.box.borderColor),
+        borderWidth: num(b.borderWidth, d.box.borderWidth, 0, 20),
       },
       style: {
         color: color(st.color, d.style.color),
+        color2: color(st.color2, ""),
         strokeColor: color(st.strokeColor, d.style.strokeColor),
         strokeWidth: num(st.strokeWidth, d.style.strokeWidth, 0, 30),
+        outerStrokeColor: color(st.outerStrokeColor, d.style.outerStrokeColor),
+        outerStrokeWidth: num(st.outerStrokeWidth, d.style.outerStrokeWidth, 0, 30),
         fontScale: num(st.fontScale, d.style.fontScale, 0.4, 2.5),
         position: pick(st.position, POSITIONS, d.style.position),
         shadow: bool(st.shadow, d.style.shadow),
+        accentColor: color(st.accentColor, d.style.accentColor),
+        accentScale: num(st.accentScale, d.style.accentScale, 1, 2.5),
+        subColor: color(st.subColor, ""),
+        badgeColor: color(st.badgeColor, d.style.badgeColor),
       },
     };
   }
@@ -242,6 +340,24 @@
     return out;
   }
 
+  /** はみ出して折り返すときは、同じ行数で収まるいちばん狭い幅で折り返して行の長さをそろえる */
+  function balancedLines(chars, widths, maxWidth) {
+    var lines = greedyLines(chars, widths, maxWidth);
+    // 「名作スマートウォッ／チ」のように 1 文字だけ残る行を作らない
+    if (lines.length > 1) {
+      var n = lines.length;
+      var total = widths.reduce(function (a, b) { return a + b; }, 0);
+      for (var w = total / n; w < maxWidth; w += total / n / 24) {
+        var even = greedyLines(chars, widths, w);
+        if (even.length <= n) {
+          lines = even;
+          break;
+        }
+      }
+    }
+    return lines;
+  }
+
   function wrapLines(ctx, text, maxWidth) {
     var out = [];
     String(text).split(/\r?\n/).forEach(function (para) {
@@ -249,52 +365,128 @@
       var widths = chars.map(function (ch) {
         return ctx.measureText(ch).width;
       });
-      var lines = greedyLines(chars, widths, maxWidth);
-      // はみ出して折り返すときは、行の長さをそろえる（「名作スマートウォッ／チ」のように 1 文字だけ残る行を作らない）。
-      // 同じ行数で収まる、いちばん狭い幅を探す
-      if (lines.length > 1) {
-        var n = lines.length;
-        var total = widths.reduce(function (a, b) { return a + b; }, 0);
-        for (var w = total / n; w < maxWidth; w += total / n / 24) {
-          var even = greedyLines(chars, widths, w);
-          if (even.length <= n) {
-            lines = even;
-            break;
-          }
-        }
-      }
-      out.push.apply(out, lines);
+      out.push.apply(out, balancedLines(chars, widths, maxWidth));
     });
     return out;
+  }
+
+  // ── 文言の中の飾り ──────────────────────────────────────
+  // **強調**（accentColor・accentScale 倍）/ ~~打ち消し~~（小さく・打ち消し線。元の値段など）/ [バッジ]（badgeColor の札に白文字。割引率など）
+  // 閉じていない記号はそのまま文字として出す。
+
+  var MARK_RE = /\*\*([^*\n]+?)\*\*|~~([^~\n]+?)~~|\[([^\[\]\n]+?)\]/g;
+  var KIND_SCALE = { n: 1, s: 0.6, b: 0.7 };
+
+  /** 飾りの記号を取り除いた文字（ナレーションへのコピーや文字数に使う） */
+  function plainText(text) {
+    return String(text || "").replace(MARK_RE, function (m, a, st, b) {
+      return a || st || b;
+    });
+  }
+
+  /** 段落ごとの [{ch, kind, run}]。kind: n 通常 / a 強調 / s 打ち消し / b バッジ。run はバッジのまとまりの番号 */
+  function parseRich(text) {
+    var run = 0;
+    return String(text).split(/\r?\n/).map(function (para) {
+      var out = [];
+      var last = 0;
+      var m;
+      MARK_RE.lastIndex = 0;
+      function push(str, kind) {
+        if (kind === "b") run++;
+        Array.from(str).forEach(function (ch) {
+          out.push({ ch: ch, kind: kind, run: kind === "b" ? run : 0 });
+        });
+      }
+      while ((m = MARK_RE.exec(para))) {
+        if (m.index > last) push(para.slice(last, m.index), "n");
+        if (m[1]) push(m[1], "a");
+        else if (m[2]) push(m[2], "s");
+        else push(m[3], "b");
+        last = MARK_RE.lastIndex;
+      }
+      if (last < para.length) push(para.slice(last), "n");
+      return out;
+    });
+  }
+
+  function fontOf(px) {
+    return "800 " + px + "px " + FONT_FAMILY;
+  }
+
+  function measureItems(ctx, items, px, s) {
+    return items.map(function (it, i) {
+      var sc = it.kind === "a" ? s.style.accentScale : KIND_SCALE[it.kind];
+      var gpx = px * sc;
+      ctx.font = fontOf(gpx);
+      var w = ctx.measureText(it.ch).width;
+      var lpad = 0, rpad = 0;
+      if (it.kind === "b") {
+        // バッジは前後に余白（内側の余白 + 隣の文字とのすき間）
+        var inner = gpx * 0.32, gap = px * 0.12;
+        if (i === 0 || items[i - 1].run !== it.run) lpad = inner + gap;
+        if (i === items.length - 1 || items[i + 1].run !== it.run) rpad = inner + gap;
+      }
+      return { it: it, px: gpx, scale: sc, gw: w, lpad: lpad, rpad: rpad, w: w + lpad + rpad };
+    });
   }
 
   function layout(ctx, W, H, text, s) {
     var px = BASE_FONT_PX * s.style.fontScale * (W / 1080);
     var maxWidth = W * 0.86;
-    var lines;
+    var paras = parseRich(text);
+    var lines, measured;
     for (var tries = 0; tries < 12; tries++) {
-      ctx.font = "800 " + px + "px " + FONT_FAMILY;
-      lines = wrapLines(ctx, text, maxWidth);
-      if (lines.length <= 3 || px < 36 * (W / 1080)) break;
+      lines = [];
+      paras.forEach(function (items) {
+        var ms = measureItems(ctx, items, px, s);
+        var ls = balancedLines(ms.map(function (m) { return m.it.ch; }), ms.map(function (m) { return m.w; }), maxWidth);
+        // balancedLines は文字の並びを分けるだけなので、何文字目までがどの行かで測った結果を割り当て直す
+        var k = 0;
+        ls.forEach(function (l) {
+          lines.push(ms.slice(k, k + l.length));
+          k += l.length;
+        });
+      });
+      measured = lines;
+      var tall = lines.reduce(function (a, l) { return a + lineScale(l); }, 0);
+      if ((lines.length <= 3 && tall <= 4.2) || px < 36 * (W / 1080)) break;
       px *= 0.9;
     }
-    var lineH = px * 1.3;
+    lines = measured;
+    var lineHs = lines.map(function (l) { return px * lineScale(l) * 1.28; });
+    var totalH = lineHs.reduce(function (a, b) { return a + b; }, 0);
     var centerY = s.style.position === "top" ? H * 0.2 : s.style.position === "center" ? H * 0.5 : H * 0.74;
-    var top = centerY - (lines.length * lineH) / 2;
+    // 大きい文字が画面の外に出ないように
+    centerY = Math.min(H - totalH / 2 - H * 0.04, Math.max(totalH / 2 + H * 0.04, centerY));
+    var top = centerY - totalH / 2;
     var chars = [];
     var blockW = 0;
+    var y0 = top;
     lines.forEach(function (line, li) {
-      var widths = line.map(function (ch) {
-        return ctx.measureText(ch).width;
-      });
-      var lw = widths.reduce(function (a, b) { return a + b; }, 0);
+      var lw = line.reduce(function (a, m) { return a + m.w; }, 0);
       blockW = Math.max(blockW, lw);
       var x = (W - lw) / 2;
-      var y = top + lineH * (li + 0.5);
-      line.forEach(function (ch, ci) {
-        chars.push({ ch: ch, x: x + widths[ci] / 2, y: y, w: widths[ci] });
-        x += widths[ci];
+      var lh = lineHs[li];
+      // 大きさの違う文字は下をそろえる（「259円」の「円」が小さくても下の線がそろう）
+      var base = y0 + lh * 0.5 + px * lineScale(line) * 0.38;
+      var runStart = null;
+      line.forEach(function (m, ci) {
+        var cx = x + m.lpad + m.gw / 2;
+        var g = { ch: m.it.ch, kind: m.it.kind, px: m.px, x: cx, y: base - m.px * 0.38, w: m.gw };
+        if (m.it.kind === "b") {
+          if (runStart === null || line[ci - 1].it.run !== m.it.run) runStart = { g: g, x0: x + m.lpad - m.px * 0.32 };
+          if (ci === line.length - 1 || line[ci + 1].it.run !== m.it.run) {
+            var x1 = x + m.lpad + m.gw + m.px * 0.32;
+            var bh = m.px * 1.3;
+            runStart.g.badge = { x: runStart.x0 - runStart.g.x, y: -bh / 2, w: x1 - runStart.x0, h: bh };
+            runStart = null;
+          }
+        }
+        chars.push(g);
+        x += m.w;
       });
+      y0 += lh;
     });
     var pad = px * 0.35;
     return {
@@ -304,11 +496,15 @@
         x: (W - blockW) / 2 - pad,
         y: top - pad * 0.4,
         w: blockW + pad * 2,
-        h: lines.length * lineH + pad * 0.8,
+        h: totalH + pad * 0.8,
       },
       cx: W / 2,
       cy: centerY,
     };
+  }
+
+  function lineScale(line) {
+    return line.reduce(function (a, m) { return Math.max(a, m.scale); }, 0.6);
   }
 
   // ── タイミング ────────────────────────────────────────
@@ -338,26 +534,58 @@
 
   // ── 描画 ──────────────────────────────────────────────
 
-  function drawGlyph(ctx, g, s, px) {
-    ctx.font = "800 " + px + "px " + FONT_FAMILY;
+  function drawGlyph(ctx, g, s) {
+    var px = g.px;
+    var k = px / BASE_FONT_PX;
+    var st = s.style;
+    ctx.font = fontOf(px);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    if (s.style.shadow) {
+    if (g.badge) {
+      // バッジの札（まとまりの最初の文字が受け持つ）
+      ctx.fillStyle = st.badgeColor;
+      roundRect(ctx, g.badge.x, g.badge.y, g.badge.w, g.badge.h, g.badge.h * 0.22);
+      ctx.fill();
+    }
+    if (g.kind === "b") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(g.ch, 0, 0);
+      return;
+    }
+    if (st.shadow) {
       ctx.shadowColor = "rgba(0,0,0,0.55)";
       ctx.shadowBlur = px * 0.18;
       ctx.shadowOffsetY = px * 0.05;
     }
-    if (s.style.strokeWidth > 0) {
-      ctx.lineJoin = "round";
-      ctx.miterLimit = 2;
-      ctx.lineWidth = s.style.strokeWidth * 2 * (px / BASE_FONT_PX);
-      ctx.strokeStyle = s.style.strokeColor;
+    ctx.lineJoin = "round";
+    ctx.miterLimit = 2;
+    if (st.outerStrokeWidth > 0) {
+      ctx.lineWidth = (st.strokeWidth + st.outerStrokeWidth) * 2 * k;
+      ctx.strokeStyle = st.outerStrokeColor;
       ctx.strokeText(g.ch, 0, 0);
       ctx.shadowColor = "transparent";
     }
-    ctx.fillStyle = s.style.color;
+    if (st.strokeWidth > 0) {
+      ctx.lineWidth = st.strokeWidth * 2 * k;
+      ctx.strokeStyle = st.strokeColor;
+      ctx.strokeText(g.ch, 0, 0);
+      ctx.shadowColor = "transparent";
+    }
+    if (g.kind === "a") ctx.fillStyle = st.accentColor;
+    else if (g.kind === "s") ctx.fillStyle = st.subColor || st.color;
+    else if (st.color2) {
+      var gr = ctx.createLinearGradient(0, -px * 0.45, 0, px * 0.45);
+      gr.addColorStop(0, st.color);
+      gr.addColorStop(1, st.color2);
+      ctx.fillStyle = gr;
+    } else ctx.fillStyle = st.color;
     ctx.fillText(g.ch, 0, 0);
     ctx.shadowColor = "transparent";
+    if (g.kind === "s") {
+      // 打ち消し線（隣の文字の線とつながるよう、文字の幅いっぱいに引く）
+      ctx.fillStyle = st.badgeColor;
+      ctx.fillRect(-g.w / 2 - 0.5, -px * 0.05, g.w + 1, Math.max(2, px * 0.09));
+    }
   }
 
   function hexToRgba(hex, a) {
@@ -429,8 +657,13 @@
       var bp = s.box.grow ? Math.min(1, Math.max(0, lt / Math.max(lead, 0.01))) : Math.min(1, lt / 0.15);
       var bw = L.box.w * (s.box.grow ? ease("easeOut", bp) : 1);
       ctx.fillStyle = hexToRgba(s.box.color, s.box.opacity * (s.box.grow ? 1 : bp));
-      roundRect(ctx, L.box.x, L.box.y, bw, L.box.h, L.px * 0.18);
+      roundRect(ctx, L.box.x, L.box.y, bw, L.box.h, L.px * s.box.radius * 1.5);
       ctx.fill();
+      if (s.box.borderWidth > 0) {
+        ctx.lineWidth = s.box.borderWidth * unitScale;
+        ctx.strokeStyle = hexToRgba(s.box.borderColor, s.box.grow ? 1 : bp);
+        ctx.stroke();
+      }
     }
 
     var textT = lt - lead;
@@ -462,7 +695,7 @@
           L.chars.forEach(function (g) {
             ctx.save();
             ctx.translate(g.x - L.cx, g.y - L.cy);
-            drawGlyph(ctx, g, s, L.px);
+            drawGlyph(ctx, g, s);
             ctx.restore();
           });
           ctx.restore();
@@ -473,7 +706,7 @@
           if (st2.raw <= 0 && s.from.opacity <= 0) return;
           ctx.save();
           applyFrom(st2, g.x, g.y);
-          drawGlyph(ctx, g, s, L.px);
+          drawGlyph(ctx, g, s);
           ctx.restore();
         });
       }
@@ -485,7 +718,7 @@
   /** プレビュー用：アニメーションが一巡する長さ（秒） */
   function previewLength(specIn, text) {
     var s = normalizeSpec(specIn);
-    var n = Array.from(String(text || "")).length;
+    var n = Array.from(plainText(text).replace(/\r?\n/g, "")).length;
     return Math.max(1.6, TELOP_DELAY + entranceEnd(s, n) + 1.2 + (s.exit.type !== "none" ? s.exit.duration : 0));
   }
 
@@ -512,8 +745,9 @@
     wrapLines: wrapLines,
     LINE_CHARS: Math.floor((1080 * 0.86) / BASE_FONT_PX), // 標準の大きさで 1 行に入る全角の文字数
     previewLength: previewLength,
+    plainText: plainText,
     charCount: function (text) {
-      return Array.from(String(text || "").replace(/\r?\n/g, "")).length;
+      return Array.from(plainText(text).replace(/\r?\n/g, "")).length;
     },
   };
 });

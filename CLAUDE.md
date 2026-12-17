@@ -5,7 +5,7 @@
 
 ## 流れ（8 ステップ）
 
-1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 10 種 + 文章で指示して AI が作る）
+1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 15 種 + 文章で指示して AI が作る）
 → 4 BGM（ShortMaker フォルダの bgm/）→ 5 効果音（se/、カットごと）→ 6 ナレーション（VOICEVOX、カットごとに別の文）
 → 7 生成 → 8 レビューと修正（文章で指示 → AI が設定を書き換えて作り直す）
 
@@ -30,6 +30,10 @@
   - HDR（HLG/PQ）は SDR に変換、HEIC は macOS の `sips` で JPEG に変換。libx264 が無ければ h264_videotoolbox
   - `tools()` は動く ffprobe が無ければ ffprobe の代わりに ffmpeg を返し、`probe()` は `ffmpeg -i` の表示を読む（`-version` の 1 行目で見分ける）
 - `src/shared/telop.js` … テロップの出方の形式（`TelopFX`）。main と画面の両方で使う。AI の出力は `normalizeSpec` で丸めてから使う
+  - 文言の飾り：`**強調**`（style.accentColor・accentScale 倍）/ `~~打ち消し~~`（0.6 倍・subColor・badgeColor の線）/ `[バッジ]`（0.7 倍・badgeColor の札に白文字）。
+    `parseRich` で文字ごとの種類に分け、大きさの違う文字は下をそろえる。`plainText` が記号を除いた文字（文字数・ナレーションへのコピー）
+  - style に color2（グラデーション）・outerStroke（二重フチ）、box に radius・borderColor・borderWidth（枠線）を足した
+  - プリセットの後半 5 種（priceBoom・saleTag・headCard・tsukkomi・coupon）は TikTok Shop の商品紹介風。`sample` は一覧のプレビューで、カットにテロップが無いときに出す文
 - `src/main/ai/` … AI の切り替え口
   - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
   - `claude.js`（@anthropic-ai/sdk、`claude-opus-5-5`）、`openai.js`（Responses API / 互換は Chat Completions）、`gemini.js`（generateContent）
@@ -37,6 +41,7 @@
   - `askJSON` の `images: [{label, mime, base64}]` で画像も渡せる（4 種類とも。ラベルの文と画像を交互に並べ、最後に本文）
   - `tasks.js` の `autoPlan` がおまかせ。返答の cuts は `material`（素材の番号）付きで、`buildAutoProject` が素材を当ててから `applyRevision` で中身を当てる。
     そのあと開始位置を素材の長さに収める・ナレーションの無いカットは秒数指定にする・VOICEVOX が無ければナレーションを消す
+  - おまかせのカットは 3〜10 個（`MAX_CUTS` = 10）。画面でカット数（1〜10）を選ぶと、依頼の文に「（カットは N 個にする）」を足して渡す
 - `src/main/auto.js` … おまかせの下ごしらえ（Electron に依存しない）。`collect`（ファイル・フォルダ → 動画と写真）、`describe`（長さ・音の有無と静止画）
 - `src/main/voicevox.js` … VOICEVOX の HTTP API（既定 `http://127.0.0.1:50021`）
 - `src/renderer/app.js` … 画面（ライブラリなしの素の DOM。`h()` で組み立てる）
@@ -88,4 +93,7 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
 - ユーザーが入れた BGM 47 曲・効果音 376 個でおまかせを本物の Gemini と VOICEVOX で確かめた（2026-12-07）：BGM「ヒダマリトロニカ」・効果音 3 か所を選び、約 20 秒を 39 秒で書き出し
   - 音が -21 LUFS と小さかった → 書き出しの最後に -14 LUFS にそろえるようにした。同じ内容で作り直すと -13.9 LUFS、音の強弱の幅（LRA 6.2）は変わらない
   - se/ に「〜 2.mp3」の重複が 56 個（中身は元と同じ）あった → ユーザーの了承を得てゴミ箱に移した。残りは BGM 47 曲・効果音 320 個
+- TikTok Shop 風のテロップ（2026-12-17、クラウドで作って test:render / test:ai / npm test が通った）：
+  ユーザーが #TikTokShopこれ買い のページを見せて「こんな感じのテロップも」と頼んだ。値段ドン・値札・見出し札・ツッコミ・クーポン帯と、文言の飾り 3 種を足した。
+  おまかせのカット数を 10 まで・画面で選べるようにした。Mac（ヒラギノ）での見え方はまだ確かめていない
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API
