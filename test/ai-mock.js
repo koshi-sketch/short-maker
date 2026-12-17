@@ -14,7 +14,7 @@ const REVISE_REPLY = {
   summary: "・2カット目のテロップを大きくしました",
   cuts: [
     { index: 0, telopText: "ひとつめ", telopStyle: "pop", narrationText: "いち", voiceId: null, se: "ポン", seOffset: 0.3, durationMode: "auto", duration: 3, keepAudio: false, audioVolume: 1, trimStart: 0 },
-    { index: 1, telopText: "ふたつめ!", telopStyle: "new:big", narrationText: "に", voiceId: 3, se: "存在しない音", seOffset: 0, durationMode: "manual", duration: 999, keepAudio: true, audioVolume: 1, trimStart: 2 },
+    { index: 1, telopText: "ふたつめ!", telopStyle: "new:big", effect: "shuchu", narrationText: "に", voiceId: 3, se: "存在しない音", seOffset: 0, durationMode: "manual", duration: 999, keepAudio: true, audioVolume: 1, trimStart: 2 },
   ],
   bgm: null,
   bgmVolume: 0.2,
@@ -165,6 +165,8 @@ function checkRevision(r, who) {
   assert.strictEqual(p.cuts[1].se.file, "/se/pon.wav", `${who}: 一覧にない効果音名は無視して今の値のまま`);
   assert.strictEqual(p.customStyles.length, 1, who);
   assert.strictEqual(p.cuts[1].telopStyle, "custom:" + p.customStyles[0].id, who);
+  assert.deepStrictEqual(p.cuts[1].effect, { type: "shuchu", color: "" }, `${who}: 画面演出`);
+  assert.strictEqual(p.cuts[0].effect, undefined, `${who}: 返ってこなければ今のまま`);
   assert.strictEqual(p.cuts[1].duration, 60, `${who}: 長さは上限で丸める`);
   assert.strictEqual(p.cuts[1].voiceId, 3, who);
   assert.strictEqual(p.bgm.file, null, who);

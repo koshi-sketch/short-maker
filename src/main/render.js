@@ -290,6 +290,7 @@ async function plan(project, settings, log = () => {}) {
       keepAudio: Boolean(c.keepAudio) && type === "video" && info.hasAudio,
       audioVolume: clamp(Number(c.audioVolume ?? 1), 0, 2),
       telop: { text: telopText, spec },
+      effect: TelopFX.normalizeEffect(c.effect),
       narration: narration ? { ...narration, at: t + NARRATION_LEAD } : null,
       se,
     });

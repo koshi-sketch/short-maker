@@ -42,6 +42,7 @@ function newCut() {
     duration: 3,
     telopText: "",
     telopStyle: "typewriter",
+    effect: { type: "none", color: "" }, // 画面演出（集中線・キラキラなど）
     narrationText: "",
     voiceId: null,
     se: { file: null, offset: 0 },
@@ -64,7 +65,7 @@ function newProject() {
 function normalizeProject(p) {
   const base = newProject();
   p = Object.assign(base, p || {});
-  p.cuts = (p.cuts || []).map((c) => Object.assign(newCut(), c, { se: Object.assign({ file: null, offset: 0 }, c.se || {}) }));
+  p.cuts = (p.cuts || []).map((c) => Object.assign(newCut(), c, { se: Object.assign({ file: null, offset: 0 }, c.se || {}), effect: TelopFX.normalizeEffect(c.effect) }));
   p.bgm = Object.assign({ file: null, volume: 0.25 }, p.bgm || {});
   p.narration = Object.assign({ voiceId: null, speed: 1, volume: 1 }, p.narration || {});
   p.customStyles = p.customStyles || [];
@@ -424,8 +425,8 @@ function stopPreviews() {
   if (previewRaf) cancelAnimationFrame(previewRaf);
   previewRaf = null;
 }
-function addPreview(canvas, getText, getSpec) {
-  previews.push({ canvas, getText, getSpec, t0: performance.now() });
+function addPreview(canvas, getText, getSpec, getEffect) {
+  previews.push({ canvas, getText, getSpec, getEffect, t0: performance.now() });
   if (!previewRaf) previewRaf = requestAnimationFrame(tickPreviews);
 }
 function tickPreviews(now) {
@@ -437,7 +438,8 @@ function tickPreviews(now) {
     const spec = TelopFX.prepared(pv.getSpec());
     const len = TelopFX.previewLength(spec, text);
     const t = ((now - pv.t0) / 1000) % (len + 0.5);
-    TelopFX.drawFrame(ctx, c.width, c.height, text, spec, Math.min(t, len), len);
+    if (pv.getEffect) TelopFX.drawEffect(ctx, c.width, c.height, pv.getEffect(), t, len, 1);
+    if (pv.getText() !== null) TelopFX.drawFrame(ctx, c.width, c.height, text, spec, Math.min(t, len), len);
   }
   previewRaf = previews.length ? requestAnimationFrame(tickPreviews) : null;
 }
@@ -473,7 +475,7 @@ function viewStyle() {
     }
   } else stage.append(h("div", { class: "empty" }, "素材なし"));
   stage.append(big);
-  addPreview(big, text, () => styleSpec(cut.telopStyle));
+  addPreview(big, text, () => styleSpec(cut.telopStyle), () => cut.effect);
 
   const choose = (id) => {
     cut.telopStyle = id;
@@ -549,6 +551,27 @@ function viewStyle() {
           "div",
           { class: "row", style: { marginTop: "12px" } },
           h("button", { onclick: () => { p.cuts.forEach((c) => (c.telopStyle = cut.telopStyle)); changed(true); toast("全カットを同じ出方にしました"); } }, `「${styleName(cut.telopStyle)}」を全カットに使う`),
+        ),
+        h("h3", {}, "画面演出"),
+        h("p", { class: "muted small" }, "テロップの下に重ねる演出です。カットごとに 1 つ選べます（色は演出ごとに決まっています）。"),
+        h(
+          "div",
+          { class: "grid effects" },
+          TelopFX.EFFECTS.map((ef) => {
+            const cv = h("canvas", { width: 216, height: 384 });
+            addPreview(cv, () => null, () => styleSpec(cut.telopStyle), () => ({ type: ef.id }));
+            return h(
+              "div",
+              { class: `card${cut.effect.type === ef.id ? " active" : ""}`, title: ef.hint || ef.name, "data-effect": ef.id, onclick: () => { cut.effect = { type: ef.id, color: "" }; changed(true); } },
+              cv,
+              h("div", { class: "name" }, ef.name),
+            );
+          }),
+        ),
+        h(
+          "div",
+          { class: "row", style: { marginTop: "12px" } },
+          h("button", { onclick: () => { p.cuts.forEach((c) => (c.effect = { ...cut.effect })); changed(true); toast("全カットを同じ画面演出にしました"); } }, `「${TelopFX.effectById(cut.effect.type).name}」を全カットに使う`),
         ),
         h("h3", {}, "合うものがないとき：文章で指示する"),
         h("div", { class: "box" }, instr, h("div", { class: "row", style: { marginTop: "8px" } }, makeBtn, h("span", { class: "muted small" }, "作った出方は一覧の最後に追加され、ほかのカットでも使えます。使う AI（Claude・ChatGPT・Gemini など）は右上の「設定」で変えられます。"))),
@@ -847,11 +870,12 @@ async function renderTelopFrames(job, onFrame) {
     const c = cuts[ci];
     const t = (k - c.from) / job.fps;
     const hasText = Boolean(c.telop.text.trim());
-    const isStatic = !hasText || TelopFX.isStatic(c.spec, t, c.duration, c.n);
+    const isStatic = (!hasText || TelopFX.isStatic(c.spec, t, c.duration, c.n)) && TelopFX.effectIsStatic(c.effect, t);
     if (isStatic && prevStaticCut === ci && k > 0) {
       await api.render.link(job.dir, k, k - 1);
     } else {
       ctx.clearRect(0, 0, job.width, job.height);
+      TelopFX.drawEffect(ctx, job.width, job.height, c.effect, t, c.duration, c.index + 1); // 画面演出はテロップの下
       if (hasText) TelopFX.drawFrame(ctx, job.width, job.height, c.telop.text, c.spec, t, c.duration);
       const blob = await canvas.convertToBlob({ type: "image/png" });
       await api.render.frame(job.dir, k, await blob.arrayBuffer());

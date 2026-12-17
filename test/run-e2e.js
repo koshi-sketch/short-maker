@@ -26,7 +26,7 @@ function mockAI() {
         summary: "・おまかせ：横の動画で始めて、写真で締めました",
         cuts: [
           { material: 0, trimStart: 2, telopText: "おまかせで\n作りました", telopStyle: "pop", narrationText: "おまかせで作りました", voiceId: null, se: "ポン", seOffset: 0, durationMode: "auto", duration: 3, keepAudio: false, audioVolume: 1 },
-          { material: 2, trimStart: 0, telopText: "写真で締め", telopStyle: "new:shine", narrationText: "", voiceId: null, se: null, seOffset: 0, durationMode: "manual", duration: 2, keepAudio: false, audioVolume: 1 },
+          { material: 2, trimStart: 0, telopText: "写真で締め", telopStyle: "new:shine", effect: "confetti", narrationText: "", voiceId: null, se: null, seOffset: 0, durationMode: "manual", duration: 2, keepAudio: false, audioVolume: 1 },
         ],
         bgm: "テスト曲",
         bgmVolume: 0.2,
@@ -179,6 +179,7 @@ async function saveSettings(page) {
     await page.click(".cutlist .item >> nth=1");
     await page.click('.card[data-style="timeSale"]'); // 斜めの帯・点滅
     await page.click('.card[data-style="charBounce"]');
+    await page.click('.card[data-effect="kirakira"]'); // 画面演出
     await page.click(".cutlist .item >> nth=2");
     await page.fill("#style-instruction", "くるっと回って黄色で出る");
     await page.click("#btn-make-style");
@@ -280,6 +281,7 @@ async function saveSettings(page) {
     assert.strictEqual(p3.cuts[0].telopText, "おまかせで\n作りました");
     assert.strictEqual(p3.cuts[0].se.file, f.se1);
     assert.strictEqual(p3.cuts[1].durationMode, "manual");
+    assert.strictEqual(p3.cuts[1].effect.type, "confetti", "おまかせで画面演出も選べる");
     assert.strictEqual(p3.bgm.file, f.bgm);
     assert.strictEqual(p3.narration.voiceId, 2);
     assert.deepStrictEqual(p3.customStyles.map((s) => s.name), ["回って登場", "きらっと"], "前に作った出方も引き継ぐ");

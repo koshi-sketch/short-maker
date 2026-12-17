@@ -39,6 +39,8 @@
   - プリセット 11〜15（priceBoom・saleTag・headCard・tsukkomi・coupon）は TikTok Shop の商品紹介風、
     16〜24（aori・comment・neon・gold・ranking・review・timeSale・kawaii・kaisetsu）はバラエティ・SNS の定番。
     `sample` は一覧のプレビューで、カットにテロップが無いときに出す文
+  - 画面演出（`EFFECTS` / `drawEffect` / `effectIsStatic`）：カットの `effect: {type, color}`。none・shuchu・kirakira・confetti・hearts・flash・spotlight・gaan・speed。
+    テロップのコマ（PNG）にテロップより先に描く。並びはカットの番号から作る乱数で決まり、プレビューと書き出しで同じ。動く演出のカットは毎コマ書き出す
 - `src/main/ai/` … AI の切り替え口
   - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
   - `claude.js`（@anthropic-ai/sdk、`claude-opus-5-5`）、`openai.js`（Responses API / 互換は Chat Completions）、`gemini.js`（generateContent）
@@ -102,5 +104,6 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   ユーザーが #TikTokShopこれ買い のページを見せて「こんな感じのテロップも」と頼んだ。値段ドン・値札・見出し札・ツッコミ・クーポン帯と、文言の飾り 3 種を足した。
   おまかせのカット数を 10 まで・画面で選べるようにした。
   続けて「もっと種類を」と頼まれ、バラエティ・SNS の定番 9 種と、書体・光る文字・吹き出し・斜めの帯・点滅を足した（TikTok のページは CAPTCHA が出たので、Web の定番テロップの情報から選んだ）。
+  さらに「集中線とかキラキラとか画面演出も」と頼まれ、画面演出 8 種を足した（3. の下で選ぶ。AI も effect で選べる）。
   Mac（ヒラギノ・丸ゴシック・明朝）での見え方はまだ確かめていない。クラウドには丸ゴシックが無く、普通のゴシックで出る
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

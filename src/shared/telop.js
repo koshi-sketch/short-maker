@@ -947,6 +947,204 @@
     ctx.restore();
   }
 
+  // ── 画面演出（カットごとに 1 つ。テロップの下、映像の上に重ねる） ─────────────
+
+  var EFFECTS = [
+    { id: "none", name: "なし" },
+    { id: "shuchu", name: "集中線", color: "#000000", hint: "驚き・注目。画面の外から真ん中へ向かう線" },
+    { id: "kirakira", name: "キラキラ", color: "#fff6c8", hint: "きれい・新品・高級感。星がまたたく" },
+    { id: "confetti", name: "紙吹雪", color: "", hint: "お祝い・発表・ランキング 1 位。色とりどりの紙が降る" },
+    { id: "hearts", name: "ハート", color: "#ff5c8a", hint: "かわいい・好き。ハートがふわっと上がる" },
+    { id: "flash", name: "フラッシュ", color: "#ffffff", hint: "切り替わりの一瞬。カットの頭で白く光る" },
+    { id: "spotlight", name: "スポットライト", color: "#000000", hint: "商品に注目。まわりを暗くする" },
+    { id: "gaan", name: "ガーン縦線", color: "#2b2bd9", hint: "がっかり・ショック。上から青い縦線" },
+    { id: "speed", name: "スピード線", color: "#ffffff", hint: "勢い・速さ。横に流れる線" },
+  ];
+  var EFFECT_IDS = EFFECTS.map(function (e) { return e.id; });
+
+  function effectById(id) {
+    for (var i = 0; i < EFFECTS.length; i++) if (EFFECTS[i].id === id) return EFFECTS[i];
+    return EFFECTS[0];
+  }
+
+  /** {type, color} に丸める（color が空なら演出ごとの色） */
+  function normalizeEffect(e) {
+    if (typeof e === "string") e = { type: e };
+    e = e && typeof e === "object" ? e : {};
+    return { type: pick(e.type, EFFECT_IDS, "none"), color: color(e.color, "") };
+  }
+
+  // 同じカットなら毎回同じ並びになる乱数（書き出しとプレビューで同じ見た目にする）
+  function rng(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6d2b79f5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  var CONFETTI = ["#ff4d6d", "#ffd23f", "#3ec1ff", "#7cf29c", "#b98bff", "#ffffff"];
+
+  function heartPath(ctx, x, y, s) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + s * 0.3);
+    ctx.bezierCurveTo(x, y, x - s * 0.5, y - s * 0.05, x - s * 0.5, y + s * 0.3);
+    ctx.bezierCurveTo(x - s * 0.5, y + s * 0.6, x, y + s * 0.75, x, y + s);
+    ctx.bezierCurveTo(x, y + s * 0.75, x + s * 0.5, y + s * 0.6, x + s * 0.5, y + s * 0.3);
+    ctx.bezierCurveTo(x + s * 0.5, y - s * 0.05, x, y, x, y + s * 0.3);
+    ctx.closePath();
+  }
+
+  function sparkle(ctx, x, y, r) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.quadraticCurveTo(x, y, x + r * 0.28, y);
+    ctx.quadraticCurveTo(x, y, x, y + r);
+    ctx.quadraticCurveTo(x, y, x - r * 0.28, y);
+    ctx.quadraticCurveTo(x, y, x, y - r);
+    ctx.moveTo(x - r * 0.7, y);
+    ctx.quadraticCurveTo(x, y, x, y - r * 0.2);
+    ctx.quadraticCurveTo(x, y, x + r * 0.7, y);
+    ctx.quadraticCurveTo(x, y, x, y + r * 0.2);
+    ctx.quadraticCurveTo(x, y, x - r * 0.7, y);
+    ctx.fill();
+  }
+
+  /**
+   * 画面演出を 1 フレーム描く（テロップより先に描く）。
+   * effect: {type, color}, t: カット頭からの秒, d: カットの長さ, seed: カットごとに変える数
+   */
+  function drawEffect(ctx, W, H, effectIn, t, d, seed) {
+    var e = normalizeEffect(effectIn);
+    if (e.type === "none") return;
+    var col = e.color || effectById(e.type).color;
+    var u = W / 1080;
+    var R = rng((seed || 1) * 7919 + 17);
+    var i, n;
+    ctx.save();
+    switch (e.type) {
+      case "shuchu": {
+        // 線の並びは 1 秒に 12 回だけ変える（ちらちら動いて見える）
+        var R2 = rng((seed || 1) * 31 + Math.floor(t * 12) * 101);
+        var cx = W / 2, cy = H * 0.46;
+        var far = Math.hypot(W, H) * 0.7;
+        n = 110;
+        ctx.fillStyle = hexToRgba(col, 0.85);
+        for (i = 0; i < n; i++) {
+          var a = (i / n) * Math.PI * 2 + (R2() - 0.5) * 0.05;
+          var r0 = Math.min(W, H) * (0.38 + R2() * 0.22);
+          var half = (0.004 + R2() * 0.01) * 1.0;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 1.35);
+          ctx.lineTo(cx + Math.cos(a - half) * far, cy + Math.sin(a - half) * far);
+          ctx.lineTo(cx + Math.cos(a + half) * far, cy + Math.sin(a + half) * far);
+          ctx.closePath();
+          ctx.fill();
+        }
+        break;
+      }
+      case "kirakira": {
+        n = 24;
+        ctx.fillStyle = col;
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 18 * u;
+        for (i = 0; i < n; i++) {
+          var x = R() * W, y = R() * H, size = (28 + R() * 46) * u, ph = R(), sp = 0.8 + R() * 0.9;
+          var tw = Math.sin(2 * Math.PI * (t * sp + ph));
+          if (tw <= 0) continue;
+          ctx.globalAlpha = Math.min(1, tw * 1.3);
+          sparkle(ctx, x, y, size * (0.4 + 0.6 * tw));
+        }
+        break;
+      }
+      case "confetti": {
+        n = 80;
+        for (i = 0; i < n; i++) {
+          var x0 = R() * W, v = (0.22 + R() * 0.3) * H, off = R() * H * 1.3, rs = (R() - 0.5) * 12, sw = R() * Math.PI * 2;
+          var yy = ((off + v * t) % (H * 1.3)) - H * 0.15;
+          var xx = x0 + Math.sin(t * 2 + sw) * 30 * u;
+          ctx.save();
+          ctx.translate(xx, yy);
+          ctx.rotate(rs * t + sw);
+          ctx.scale(1, Math.cos(t * 5 + sw)); // くるくる回って見えるように
+          ctx.fillStyle = e.color || CONFETTI[Math.floor(R() * CONFETTI.length)];
+          ctx.fillRect(-15 * u, -8 * u, 30 * u, 16 * u);
+          ctx.restore();
+        }
+        break;
+      }
+      case "hearts": {
+        n = 14;
+        ctx.fillStyle = col;
+        for (i = 0; i < n; i++) {
+          var hx = R() * W, hv = (0.12 + R() * 0.12) * H, hoff = R() * H * 1.2, hs = (40 + R() * 60) * u, hp = R() * 6;
+          var hy = H * 1.05 - ((hoff + hv * t) % (H * 1.2));
+          var fade = Math.max(0, Math.min(1, (hy / H) * 2.2));
+          ctx.globalAlpha = 0.85 * fade;
+          heartPath(ctx, hx + Math.sin(t * 1.6 + hp) * 26 * u, hy, hs);
+          ctx.fill();
+        }
+        break;
+      }
+      case "flash": {
+        var fa = Math.max(0, 1 - t / 0.35);
+        if (fa > 0) {
+          ctx.fillStyle = hexToRgba(col, 0.9 * fa);
+          ctx.fillRect(0, 0, W, H);
+        }
+        break;
+      }
+      case "spotlight": {
+        var sa = Math.min(1, t / 0.35);
+        var g = ctx.createRadialGradient(W / 2, H * 0.48, W * 0.25, W / 2, H * 0.48, W * 0.85);
+        g.addColorStop(0, hexToRgba(col, 0));
+        g.addColorStop(1, hexToRgba(col, 0.72 * sa));
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+        break;
+      }
+      case "gaan": {
+        var gs = Math.min(1, t / 0.3);
+        var gg = ctx.createLinearGradient(0, 0, 0, H * 0.5);
+        gg.addColorStop(0, hexToRgba(col, 0.55 * gs));
+        gg.addColorStop(1, hexToRgba(col, 0));
+        ctx.fillStyle = gg;
+        ctx.fillRect(0, 0, W, H * 0.5);
+        ctx.fillStyle = hexToRgba(col, 0.8);
+        n = 34;
+        for (i = 0; i < n; i++) {
+          var gx = (i + 0.5) * (W / n) + (R() - 0.5) * 10 * u;
+          var len = H * (0.12 + R() * 0.3) * gs;
+          ctx.fillRect(gx, 0, (3 + R() * 4) * u, len);
+        }
+        break;
+      }
+      case "speed": {
+        n = 40;
+        for (i = 0; i < n; i++) {
+          var sy = R() * H, sl = (160 + R() * 420) * u, sv = (1.6 + R() * 2.4) * W, so = R() * W * 2;
+          var sx = W + sl - ((so + sv * t) % (W * 2 + sl * 2));
+          ctx.globalAlpha = 0.35 + R() * 0.45;
+          ctx.fillStyle = col;
+          ctx.fillRect(sx, sy, sl, (2 + R() * 5) * u);
+        }
+        break;
+      }
+    }
+    ctx.restore();
+  }
+
+  /** 画面演出が、カット内の時刻 t で前のフレームと見た目が変わらないか */
+  function effectIsStatic(effectIn, t) {
+    var type = normalizeEffect(effectIn).type;
+    if (type === "none") return true;
+    if (type === "flash" || type === "spotlight" || type === "gaan") return t > 0.4; // 出終わったら止まる
+    return false;
+  }
+
   /** プレビュー用：アニメーションが一巡する長さ（秒） */
   function previewLength(specIn, text) {
     var s = normalizeSpec(specIn);
@@ -968,6 +1166,12 @@
     EXITS: EXITS,
     POSITIONS: POSITIONS,
     FONT_NAMES: FONT_NAMES,
+    EFFECTS: EFFECTS,
+    EFFECT_IDS: EFFECT_IDS,
+    effectById: effectById,
+    normalizeEffect: normalizeEffect,
+    drawEffect: drawEffect,
+    effectIsStatic: effectIsStatic,
     layout: layout, // テスト用（折り返しの確認）
     BOX_SHAPES: BOX_SHAPES,
     TELOP_DELAY: TELOP_DELAY,

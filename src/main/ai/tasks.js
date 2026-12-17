@@ -97,6 +97,9 @@ name は、その出方を一覧で見分けるための短い日本語の名前
 // ── 2. 修正指示をプロジェクトに反映する ──────────────────
 
 const NULLABLE_STR = { anyOf: [STR, { type: "null" }] };
+const EFFECT = { type: "string", enum: TelopFX.EFFECT_IDS };
+const EFFECT_GUIDE = `- effect はカットの画面演出（テロップの下に重ねる）。${TelopFX.EFFECTS.map((e) => e.id + (e.hint ? `（${e.name}：${e.hint}）` : "（なし）")).join(" / ")}。
+  使いすぎない（全体で 0〜3 か所。山場や強調したいカットだけ）`;
 const NULLABLE_INT = { anyOf: [{ type: "integer" }, { type: "null" }] };
 
 const REVISION_SCHEMA = obj({
@@ -107,6 +110,7 @@ const REVISION_SCHEMA = obj({
       index: { type: "integer" },
       telopText: STR,
       telopStyle: STR,
+      effect: EFFECT,
       narrationText: STR,
       voiceId: NULLABLE_INT,
       se: NULLABLE_STR,
@@ -147,6 +151,7 @@ async function revise(cfg, { project, instruction, catalog }, onModelPicked) {
       media: c.media ? `${c.media.type === "image" ? "写真" : "動画"}「${c.media.name || ""}」` : "未選択",
       telopText: c.telopText || "",
       telopStyle: c.telopStyle,
+      effect: (c.effect && c.effect.type) || "none",
       narrationText: c.narrationText || "",
       voiceId: c.voiceId ?? null,
       se: c.se && c.se.file ? seByFile.get(c.se.file) || null : null,
@@ -175,6 +180,7 @@ async function revise(cfg, { project, instruction, catalog }, onModelPicked) {
 - voiceId は「使える声」の id。カットの voiceId が null なら全体の声（voiceId）を使う
 - durationMode が "auto" ならカットの長さはナレーションに合わせて自動で決まる。秒数を指定したいときは "manual" と duration（秒）
 - seOffset はカットの頭から効果音を鳴らすまでの秒
+${EFFECT_GUIDE}
 - bgmVolume・seVolume・audioVolume は音量（1 が等倍。BGM は 0.1〜0.4 くらいが普通）。narrationSpeed は読み上げの速さ（0.5〜2、1 が標準）
 - trimStart は動画のどこから使うか（秒）、keepAudio は動画の元の音を使うか
 - summary には、何をどう変えたかを日本語で短く箇条書きにする。指示のうち、この設定ではできないこと（映像そのものの加工など）があれば、それも書く
@@ -229,6 +235,7 @@ function applyRevision(project, out, catalog) {
     let st = oc.telopStyle;
     if (typeof st === "string" && st.startsWith("new:")) st = keyToId.get(st.slice(4)) || c.telopStyle;
     if (styleIds.has(st)) c.telopStyle = st;
+    if (TelopFX.EFFECT_IDS.includes(oc.effect)) c.effect = { type: oc.effect, color: (c.effect && c.effect.type === oc.effect && c.effect.color) || "" };
     if (typeof oc.narrationText === "string") c.narrationText = oc.narrationText;
     if (validVoice(oc.voiceId)) c.voiceId = oc.voiceId;
     if (oc.se === null) c.se = { file: null, offset: 0 };
@@ -263,6 +270,7 @@ const AUTO_SCHEMA = obj({
       trimStart: NUM,
       telopText: STR,
       telopStyle: STR,
+      effect: EFFECT,
       narrationText: STR,
       voiceId: NULLABLE_INT,
       se: NULLABLE_STR,
@@ -314,6 +322,7 @@ async function autoPlan(cfg, { request, materials, catalog, customStyles = [] },
 - keepAudio は、素材の元の音（話し声や環境音）を聞かせたいときだけ true。audioVolume は元の音の音量（1 が等倍）
 - bgm は「使える BGM」の名前か null。曲の名前から雰囲気が合うものを選ぶ。bgmVolume はナレーションがあれば 0.15〜0.25、なければ 0.3〜0.5
 - se は「使える効果音」の名前か null。使いすぎない（全体で 0〜3 か所）。seOffset はカットの頭から鳴らすまでの秒
+${EFFECT_GUIDE}
 - voiceId は全体の声（「使える声」の id）。カットの voiceId は、そのカットだけ声を変えたいときだけ入れ、ふだんは null
 - narrationSpeed は 0.8〜1.3、seVolume は 0.5〜1
 - summary には、どんな構成にしたか（カットごとに、使った素材と狙い）を日本語で短く箇条書きにする。素材だけではできないこと（素材に無い映像など）を頼まれたら、それも書く

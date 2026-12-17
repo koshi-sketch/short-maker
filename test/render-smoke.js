@@ -55,6 +55,14 @@ const fixtures = require("./fixtures.js");
   assert.deepStrictEqual(rows("timeSale", "タイムセール **本日限り**"), ["タイムセール", "本日限り"], "空白のところで折り返す");
   console.log("OK テロップの折り返し（飾りあり）");
 
+  // 画面演出：値の丸めと、止まっている扱いになるか
+  assert.deepStrictEqual(TelopFX.normalizeEffect("kirakira"), { type: "kirakira", color: "" });
+  assert.deepStrictEqual(TelopFX.normalizeEffect({ type: "bomb", color: "#FF0000" }), { type: "none", color: "#ff0000" });
+  assert.ok(TelopFX.effectIsStatic({ type: "none" }, 1));
+  assert.ok(!TelopFX.effectIsStatic({ type: "shuchu" }, 3), "集中線は動き続ける");
+  assert.ok(!TelopFX.effectIsStatic({ type: "flash" }, 0.1) && TelopFX.effectIsStatic({ type: "flash" }, 1), "フラッシュは光り終わったら止まる");
+  console.log("OK 画面演出");
+
   // ffprobe の無い Mac では ffmpeg で素材を調べる。ffprobe と同じ結果になるか（HDR の判定も）
   const hlg = path.join(out, "hlg.mp4");
   if (!fs.existsSync(hlg))
