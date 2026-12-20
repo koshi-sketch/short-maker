@@ -175,7 +175,7 @@ npm start
    ShortMaker を終了し、Finder で ShortMaker.app をいったんデスクトップに移して、元のフォルダに戻してから開き直す
    （ターミナルで `xattr -dr com.apple.quarantine` のあとに ShortMaker フォルダをドラッグして実行してもよい。3 の確認も出なくなる）
 
-- 作れるのは、`npm run dist` を実行した Mac と同じ種類（Apple シリコン）向けだけ。Intel の Mac では B の方法で
+- Apple シリコンの Mac（M1 以降）用。Intel の Mac は対象外
 - 新しい版にするときは、この Mac で `git pull` → `npm run dist` をして、**ShortMaker.app だけ**入れ替える（素材・bgm・se・output はそのまま）。
   そのあと最初に起動したときにキーチェーンの確認が出たら、Mac のログインパスワードを入れて「常に許可」を押す（版ごとに署名が変わるため）
 
@@ -185,8 +185,11 @@ npm start
 
 ### どちらの方法でも、その Mac でやること
 
-- **API キー**：「設定」で入れ直す（キーはその Mac のキーチェーンで暗号化して保存しているので、コピーされない）
-- **VOICEVOX**：入れて起動しておく
+起動すると「1. カット」の上に「はじめに：この Mac での準備」が出る（そろうと消える。「もう出さない」でも消せる）。
+
+- **AI**：「設定」で使う AI を選び、その人の API キーを入れる（キーはその Mac のキーチェーンで暗号化して保存しているので、コピーされない）。
+  Claude・ChatGPT・Gemini のほか、OpenAI 互換の接続先（OpenRouter・Ollama・LM Studio など）も使える。おまかせは素材の静止画を AI に見せるので、画像を読めるモデルにする
+- **VOICEVOX**：入れて起動しておく（ナレーションを使うとき）
 - **素材・BGM・効果音**：A なら ShortMaker フォルダに入っている。B なら `~/Documents/ShortMaker/` をコピーする
 
 ## メモ

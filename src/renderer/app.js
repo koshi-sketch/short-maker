@@ -322,6 +322,7 @@ function viewCuts() {
     {},
     h("h2", {}, "1. カット"),
     h("p", { class: "lead" }, "カットの数を決めて、カットごとに使う動画か写真を選びます。動画は横向きでも、中央を縦長に切り出して使います。"),
+    setupGuide(),
     h(
       "div",
       { class: "box row" },
@@ -334,6 +335,102 @@ function viewCuts() {
     ),
     p.cuts.length ? h("p", { class: "muted small" }, "「まとめて選ぶ」と、素材のないカットに選んだ順で入ります。") : null,
     p.cuts.map((c, i) => cutRow(c, i)),
+  );
+}
+
+// はじめての Mac で使うときの準備（AI・VOICEVOX・BGM と効果音）。全部そろうか「もう出さない」を押すと消える
+const KEY_PAGES = {
+  claude: "https://console.anthropic.com/settings/keys",
+  openai: "https://platform.openai.com/api-keys",
+  gemini: "https://aistudio.google.com/apikey",
+};
+
+function setupGuide() {
+  const s = state.settings || {};
+  const ai = s.ai || {};
+  const lib = state.library || {};
+  const aiOk = Boolean(ai.hasKey || (ai.needsBaseUrl && s.compatibleBaseUrl));
+  const vvOk = Boolean(state.voicevox && state.voicevox.ok);
+  const libOk = Boolean((lib.bgm || []).length || (lib.se || []).length);
+  let hidden = false;
+  try {
+    hidden = localStorage.getItem("setupGuideHidden") === "1";
+  } catch {}
+  if (hidden || (aiOk && vvOk && libOk)) return null;
+
+  const recheck = async () => {
+    try {
+      state.settings = await api.settings.get();
+    } catch {}
+    await Promise.all([loadLibrary(), loadVoices()]);
+    renderPanel();
+  };
+  const item = (ok, title, body) =>
+    h("li", { class: ok ? "done" : "" }, h("span", { class: "mark" }, ok ? "✓" : "・"), h("div", {}, h("b", {}, title), h("div", { class: "muted small" }, body)));
+  const keyPage = KEY_PAGES[ai.id];
+
+  return h(
+    "div",
+    { class: "box setup", id: "setup-guide" },
+    h("h3", {}, "はじめに：この Mac での準備"),
+    h(
+      "ul",
+      { class: "checklist" },
+      item(
+        aiOk,
+        `AI をつなぐ（いまは ${ai.name || "未選択"}）`,
+        aiOk
+          ? "つながる準備ができています。"
+          : h(
+              "span",
+              {},
+              "右上の「設定」で使う AI を選び、自分の API キーを入れます。Claude・ChatGPT・Gemini のほか、OpenAI 互換の接続先（OpenRouter・Ollama など）も使えます。",
+              ai.id === "claude" ? "（ターミナルで ant auth login 済みならキーは空でも使えます）" : "",
+              keyPage ? h("span", {}, " ", h("a", { href: keyPage, target: "_blank" }, "キーを作るページ")) : null,
+            ),
+      ),
+      item(
+        vvOk,
+        "VOICEVOX（ナレーションを使うとき）",
+        vvOk
+          ? `つながっています（${state.voicevox.version || "VOICEVOX"}）。`
+          : h("span", {}, "無料の読み上げアプリです。入れて起動しておくと、ナレーションが作れます。 ", h("a", { href: "https://voicevox.hiroshiba.jp/", target: "_blank" }, "VOICEVOX のページ")),
+      ),
+      item(
+        libOk,
+        "BGM・効果音（使うとき）",
+        libOk
+          ? `BGM ${(lib.bgm || []).length} 曲・効果音 ${(lib.se || []).length} 個`
+          : h(
+              "span",
+              {},
+              "ShortMaker フォルダの bgm/ と se/ に mp3 などを入れます。 ",
+              h("button", { class: "ghost small", onclick: () => api.library.open("bgm") }, "bgm フォルダ"),
+              " ",
+              h("button", { class: "ghost small", onclick: () => api.library.open("se") }, "se フォルダ"),
+            ),
+      ),
+    ),
+    h(
+      "div",
+      { class: "row" },
+      h("button", { class: "primary", onclick: openSettings }, "設定を開く"),
+      h("button", { onclick: recheck, id: "btn-setup-recheck" }, "確かめ直す"),
+      h("div", { class: "spacer" }),
+      h(
+        "button",
+        {
+          class: "ghost",
+          onclick: () => {
+            try {
+              localStorage.setItem("setupGuideHidden", "1");
+            } catch {}
+            renderPanel();
+          },
+        },
+        "もう出さない",
+      ),
+    ),
   );
 }
 

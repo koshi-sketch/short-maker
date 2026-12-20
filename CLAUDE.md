@@ -54,6 +54,7 @@
 - `src/renderer/app.js` … 画面（ライブラリなしの素の DOM。`h()` で組み立てる）
 - `scripts/dist.js` … `npm run dist` で `dist/ShortMaker/`（ShortMaker.app と空の 素材・bgm・se・output）と、その zip を作る（@electron/packager → アドホック署名 → ditto）。
   ffmpeg-static は asar の外に出し、ffprobe-static は入れない。electron と @electron/packager は devDependencies
+- 「1. カット」の上の「はじめに」（`setupGuide`）：AI のキー・VOICEVOX・BGM と効果音がそろっていなければ出す。「もう出さない」は localStorage
 
 ## テスト
 
@@ -106,4 +107,7 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   続けて「もっと種類を」と頼まれ、バラエティ・SNS の定番 9 種と、書体・光る文字・吹き出し・斜めの帯・点滅を足した（TikTok のページは CAPTCHA が出たので、Web の定番テロップの情報から選んだ）。
   さらに「集中線とかキラキラとか画面演出も」と頼まれ、画面演出 8 種を足した（3. の下で選ぶ。AI も effect で選べる）。
   Mac（ヒラギノ・丸ゴシック・明朝）での見え方はまだ確かめていない。クラウドには丸ゴシックが無く、普通のゴシックで出る
+- ほかの Mac で使う準備（2026-12-20）：ユーザーの目標は「どのパソコンでも、好きな AI をつないで使える」。
+  対象は自分のほかの Mac（Apple シリコン）。Windows・Intel の Mac・人に配るための正式な署名は要らない（ユーザーが決めた。
+  一度 Intel 向けの書き出しと Developer ID の署名を作ったが、使わないので外した）。はじめての Mac での「はじめに」を足した
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

@@ -141,6 +141,8 @@ async function saveSettings(page) {
 
     // 1. カット
     await page.waitForSelector("#cut-count");
+    // AI のキー・VOICEVOX・BGM と効果音がそろっているので、「はじめに」の準備の案内は出ない
+    assert.strictEqual(await page.locator("#setup-guide").count(), 0, "準備がそろっていれば案内を出さない");
     await page.fill("#cut-count", "3");
     await page.click("#btn-cut-count");
     await page.click("text=素材をまとめて選ぶ…");
