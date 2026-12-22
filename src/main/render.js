@@ -176,6 +176,15 @@ function resolveStyle(project, styleId) {
   return TelopFX.normalizeSpec(p.spec);
 }
 
+/** 通しのフックタイトル（全カットの上に出し続ける見出し）。文字が無ければ null。位置はいつも画面のいちばん上 */
+function hookOf(project) {
+  const hk = project.hook || {};
+  const text = String(hk.text || "").replace(/\s+$/, "");
+  if (!text.trim()) return null;
+  const spec = resolveStyle(project, hk.style || "hookBlack");
+  return { text, spec: TelopFX.normalizeSpec({ ...spec, style: { ...spec.style, position: "header" } }) };
+}
+
 // ── 1. ジョブを作る ────────────────────────────────────
 
 function workRoot() {
@@ -244,13 +253,16 @@ async function plan(project, settings, log = () => {}) {
       if (!isFinite(speaker)) throw new Error(`${label}のナレーションの声が選ばれていません（6. ナレーション）`);
       log(`${label}のナレーションを作成中…`);
       const file = path.join(dir, "voice", `cut${i + 1}.wav`);
-      await voicevox.synthesizeToFile(
+      let marks = await voicevox.synthesizeToFile(
         settings.voicevoxUrl,
         { text: ntext, speaker, speed: Number(narr.speed) || 1, pitch: Number(narr.pitch) || 0 },
         file,
       );
       const ninfo = await probe(ffprobe, file);
-      narration = { file, duration: ninfo.duration };
+      // モーラの長さが取れなければ（古い VOICEVOX など）、頭と終わりの無音を除いた間を均等に読んだことにする
+      const speed = Number(narr.speed) || 1;
+      if (!marks) marks = [[0, voicevox.PRE / speed], [1, Math.max(voicevox.PRE / speed, ninfo.duration - voicevox.POST / speed)]];
+      narration = { file, duration: ninfo.duration, marks };
     }
 
     // テロップ
@@ -289,7 +301,7 @@ async function plan(project, settings, log = () => {}) {
       trimStart,
       keepAudio: Boolean(c.keepAudio) && type === "video" && info.hasAudio,
       audioVolume: clamp(Number(c.audioVolume ?? 1), 0, 2),
-      telop: { text: telopText, spec },
+      telop: { text: telopText, spec: TelopFX.specForEffect(spec, c.effect) }, // 演出と重なるときは位置をずらす
       effect: TelopFX.normalizeEffect(c.effect),
       narration: narration ? { ...narration, at: t + NARRATION_LEAD } : null,
       se,
@@ -320,6 +332,7 @@ async function plan(project, settings, log = () => {}) {
     total,
     frames: Math.round(total * FPS),
     cuts,
+    hook: hookOf(project),
     bgm,
     narrationVolume: clamp(Number(narr.volume ?? 1), 0, 2),
     seVolume: clamp(Number(project.seVolume ?? 0.8), 0, 2),

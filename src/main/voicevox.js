@@ -46,28 +46,73 @@ async function version(url) {
   return (await res.text()).replace(/"/g, "");
 }
 
+const PRE = 0.05; // 読み始める前の無音（秒）
+const POST = 0.1; // 読み終わったあとの無音（秒）
+
+/**
+ * 読み上げのどこまでを何秒で読むか。[[読んだモーラの割合 0〜1, WAV の頭からの秒], …]。
+ * VOICEVOX の audio_query のモーラごとの長さ（子音 + 母音）と、文節の間の息つぎを足していく。速さ（speedScale）で割る。
+ * テロップを言葉ごとに出すとき（unit: word）に、しゃべりに合わせるために使う。モーラが無ければ null
+ */
+function speechMarks(query) {
+  const phrases = (query && query.accent_phrases) || [];
+  const speed = Number(query.speedScale) || 1;
+  const moras = [];
+  for (const ph of phrases) {
+    for (const m of ph.moras || []) moras.push((Number(m.consonant_length) || 0) + (Number(m.vowel_length) || 0));
+    if (ph.pause_mora) moras.push({ pause: (Number(ph.pause_mora.vowel_length) || 0) + (Number(ph.pause_mora.consonant_length) || 0) });
+  }
+  const count = moras.filter((m) => typeof m === "number").length;
+  if (!count) return null;
+  let t = (Number(query.prePhonemeLength) || 0) / speed;
+  let n = 0;
+  const marks = [[0, round(t)]];
+  for (const m of moras) {
+    if (typeof m === "number") {
+      t += m / speed;
+      n++;
+      marks.push([round(n / count, 4), round(t)]);
+    } else {
+      t += m.pause / speed;
+      marks.push([round(n / count, 4), round(t)]); // 息つぎの間は割合が進まない
+    }
+  }
+  return marks;
+}
+
+function round(v, d = 3) {
+  const k = 10 ** d;
+  return Math.round(v * k) / k;
+}
+
 /** text を speaker の声で読み上げた WAV を返す */
-async function synthesize(url, { text, speaker, speed = 1, pitch = 0, volume = 1 }) {
+async function synthesize(url, opts) {
+  return (await synthesizeWithMarks(url, opts)).wav;
+}
+
+/** WAV と、読み上げの時刻（speechMarks） */
+async function synthesizeWithMarks(url, { text, speaker, speed = 1, pitch = 0, volume = 1 }) {
   const b = base(url);
   const q = await request(`${b}/audio_query?text=${encodeURIComponent(text)}&speaker=${speaker}`, { method: "POST" });
   const query = await q.json();
   query.speedScale = speed;
   query.pitchScale = pitch;
   query.volumeScale = volume;
-  query.prePhonemeLength = 0.05;
-  query.postPhonemeLength = 0.1;
+  query.prePhonemeLength = PRE;
+  query.postPhonemeLength = POST;
   const s = await request(`${b}/synthesis?speaker=${speaker}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(query),
   });
-  return Buffer.from(await s.arrayBuffer());
+  return { wav: Buffer.from(await s.arrayBuffer()), marks: speechMarks(query) };
 }
 
+/** WAV をファイルに書き、読み上げの時刻（speechMarks、無ければ null）を返す */
 async function synthesizeToFile(url, opts, outFile) {
-  const wav = await synthesize(url, opts);
+  const { wav, marks } = await synthesizeWithMarks(url, opts);
   fs.writeFileSync(outFile, wav);
-  return outFile;
+  return marks;
 }
 
-module.exports = { listVoices, version, synthesize, synthesizeToFile };
+module.exports = { listVoices, version, synthesize, synthesizeToFile, speechMarks, PRE, POST };

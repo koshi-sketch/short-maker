@@ -22,6 +22,13 @@ const state = {
   voices: [],
   voicevox: { ok: false, version: "", error: "" },
   styleCut: 0, // 3. で選んでいるカット
+  showSafeZone: (() => {
+    try {
+      return localStorage.getItem("showSafeZone") === "1";
+    } catch {
+      return false;
+    }
+  })(), // 3. のプレビューに TikTok の UI の目安を出す
   render: null, // 生成中の状態
   undo: [], // 修正前のプロジェクト
   mediaInfo: {}, // file -> { duration }
@@ -57,6 +64,7 @@ function newProject() {
     bgm: { file: null, volume: 0.25 },
     narration: { voiceId: null, speed: 1, volume: 1 },
     seVolume: 0.8,
+    hook: { text: "", style: "hookBlack" }, // 通しのフックタイトル（全カットの上に出し続ける見出し）
     lastOutput: null,
     revisions: [],
   };
@@ -70,6 +78,7 @@ function normalizeProject(p) {
   p.narration = Object.assign({ voiceId: null, speed: 1, volume: 1 }, p.narration || {});
   p.customStyles = p.customStyles || [];
   p.revisions = p.revisions || [];
+  p.hook = Object.assign({ text: "", style: "hookBlack" }, p.hook || {});
   return p;
 }
 
@@ -499,6 +508,7 @@ function viewTelop() {
     h("h2", {}, "2. テロップ文言"),
     h("p", { class: "lead" }, "カットごとに、画面に出す文字を入れます。改行するとテロップも改行します。空にするとそのカットはテロップなしです。"),
     h("p", { class: "muted small" }, "飾り（値段や割引を見せるとき）：**259** で強調（色を変えて大きく）、~~3,518円~~ で打ち消し線、[-93%] で赤い札。「3. テロップの出方」の「価格ドン」「セール値札」などで映えます。"),
+    hookBox(),
     p.cuts.length ? null : needCuts(),
     p.cuts.map((c, i) =>
       h(
@@ -514,6 +524,42 @@ function viewTelop() {
   );
 }
 
+/** プレビュー用の通しタイトル（無ければ null） */
+function hookPreview() {
+  const hk = state.project.hook || {};
+  if (!String(hk.text || "").trim()) return null;
+  const base = styleSpec(hk.style || "hookBlack");
+  return { text: hk.text, spec: TelopFX.prepared({ ...base, style: { ...base.style, position: "header" } }) };
+}
+
+/** 2. の上：通しのフックタイトル（最初から最後まで画面の上に出す見出し） */
+function hookBox() {
+  const p = state.project;
+  const hookIds = ["hookBlack", "hookYellow", "hookRed"];
+  const others = TelopFX.PRESETS.filter((pr) => !hookIds.includes(pr.id));
+  const sel = h(
+    "select",
+    { id: "hook-style", onchange: (e) => { p.hook.style = e.target.value; changed(); } },
+    h("optgroup", { label: "見出し向け" }, hookIds.map((id) => h("option", { value: id, selected: p.hook.style === id }, TelopFX.presetById(id).name))),
+    h("optgroup", { label: "ほかの出方" }, others.map((pr) => h("option", { value: pr.id, selected: p.hook.style === pr.id }, pr.name))),
+    p.customStyles.length
+      ? h("optgroup", { label: "作った出方" }, p.customStyles.map((cs) => h("option", { value: "custom:" + cs.id, selected: p.hook.style === "custom:" + cs.id }, cs.name)))
+      : null,
+  );
+  return h(
+    "div",
+    { class: "box hook" },
+    h("h3", {}, "通しタイトル（最初から最後まで、画面のいちばん上に出す見出し）"),
+    h("p", { class: "muted small" }, "「乾燥肌の人は絶対見て」のように、最初の 1 秒で何の動画かと続きを見る理由が伝わる言葉に。空ならなし。1 行は全角 9 文字くらいまで。"),
+    h(
+      "div",
+      { class: "row" },
+      h("textarea", { rows: 2, id: "hook-text", placeholder: "例：**乾燥肌**の人は（改行）絶対見て", value: p.hook.text, oninput: (e) => { p.hook.text = e.target.value; changed(); } }),
+      sel,
+    ),
+  );
+}
+
 // 3. テロップの出方
 const previews = [];
 let previewRaf = null;
@@ -522,8 +568,8 @@ function stopPreviews() {
   if (previewRaf) cancelAnimationFrame(previewRaf);
   previewRaf = null;
 }
-function addPreview(canvas, getText, getSpec, getEffect) {
-  previews.push({ canvas, getText, getSpec, getEffect, t0: performance.now() });
+function addPreview(canvas, getText, getSpec, getEffect, opts = {}) {
+  previews.push({ canvas, getText, getSpec, getEffect, ...opts, t0: performance.now() });
   if (!previewRaf) previewRaf = requestAnimationFrame(tickPreviews);
 }
 function tickPreviews(now) {
@@ -536,7 +582,10 @@ function tickPreviews(now) {
     const len = TelopFX.previewLength(spec, text);
     const t = ((now - pv.t0) / 1000) % (len + 0.5);
     if (pv.getEffect) TelopFX.drawEffect(ctx, c.width, c.height, pv.getEffect(), t, len, 1);
+    const hk = pv.getHook && pv.getHook();
+    if (hk) TelopFX.drawFrame(ctx, c.width, c.height, hk.text, hk.spec, 3, 99); // 通しタイトルは出終わった姿で
     if (pv.getText() !== null) TelopFX.drawFrame(ctx, c.width, c.height, text, spec, Math.min(t, len), len);
+    if (pv.safe && pv.safe()) TelopFX.drawSafeZone(ctx, c.width, c.height);
   }
   previewRaf = previews.length ? requestAnimationFrame(tickPreviews) : null;
 }
@@ -572,7 +621,23 @@ function viewStyle() {
     }
   } else stage.append(h("div", { class: "empty" }, "素材なし"));
   stage.append(big);
-  addPreview(big, text, () => styleSpec(cut.telopStyle), () => cut.effect);
+  addPreview(big, text, () => TelopFX.specForEffect(styleSpec(cut.telopStyle), cut.effect), () => cut.effect, { getHook: hookPreview, safe: () => state.showSafeZone });
+  const safeToggle = h(
+    "label",
+    { class: "safe-toggle muted small" },
+    h("input", {
+      type: "checkbox",
+      id: "safe-zone",
+      checked: state.showSafeZone,
+      onchange: (e) => {
+        state.showSafeZone = e.target.checked;
+        try {
+          localStorage.setItem("showSafeZone", state.showSafeZone ? "1" : "0");
+        } catch {}
+      },
+    }),
+    " TikTok のボタン・説明文が重なる範囲を表示",
+  );
 
   const choose = (id) => {
     cut.telopStyle = id;
@@ -629,7 +694,7 @@ function viewStyle() {
         h(
           "div",
           { class: "stage" },
-          stage,
+          h("div", { class: "stage-col" }, stage, safeToggle),
           h(
             "div",
             { class: "grid" },
@@ -959,7 +1024,12 @@ async function renderTelopFrames(job, onFrame) {
     n: TelopFX.charCount(c.telop.text),
     from: Math.round(c.start * job.fps),
     to: Math.round((c.start + c.duration) * job.fps),
+    // しゃべりに合わせて言葉ごとに出す（unit: word）ときの、ナレーションの時刻（カット頭からの秒）
+    speech: c.narration && c.narration.marks ? { start: c.narration.at - c.start, marks: c.narration.marks } : null,
   }));
+  // 通しのフックタイトル（全カットの上。動画の頭で 1 回だけ出てくる）
+  const hook = job.hook && job.hook.text.trim() ? { ...job.hook, spec: TelopFX.prepared(job.hook.spec), n: TelopFX.charCount(job.hook.text) } : null;
+  const total = job.frames / job.fps;
   let ci = 0;
   let prevStaticCut = -1; // 直前のフレームが「止まっている」状態だったカット
   for (let k = 0; k < job.frames; k++) {
@@ -967,13 +1037,18 @@ async function renderTelopFrames(job, onFrame) {
     const c = cuts[ci];
     const t = (k - c.from) / job.fps;
     const hasText = Boolean(c.telop.text.trim());
-    const isStatic = (!hasText || TelopFX.isStatic(c.spec, t, c.duration, c.n)) && TelopFX.effectIsStatic(c.effect, t);
+    const gt = k / job.fps;
+    const isStatic =
+      (!hasText || TelopFX.isStatic(c.spec, t, c.duration, c.n)) &&
+      TelopFX.effectIsStatic(c.effect, t) &&
+      (!hook || TelopFX.isStatic(hook.spec, gt, total, hook.n));
     if (isStatic && prevStaticCut === ci && k > 0) {
       await api.render.link(job.dir, k, k - 1);
     } else {
       ctx.clearRect(0, 0, job.width, job.height);
       TelopFX.drawEffect(ctx, job.width, job.height, c.effect, t, c.duration, c.index + 1); // 画面演出はテロップの下
-      if (hasText) TelopFX.drawFrame(ctx, job.width, job.height, c.telop.text, c.spec, t, c.duration);
+      if (hook) TelopFX.drawFrame(ctx, job.width, job.height, hook.text, hook.spec, gt, total);
+      if (hasText) TelopFX.drawFrame(ctx, job.width, job.height, c.telop.text, c.spec, t, c.duration, { speech: c.speech });
       const blob = await canvas.convertToBlob({ type: "image/png" });
       await api.render.frame(job.dir, k, await blob.arrayBuffer());
     }

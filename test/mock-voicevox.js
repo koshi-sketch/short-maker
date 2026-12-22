@@ -47,7 +47,13 @@ function start(port = 0) {
       }
       if (url.pathname === "/audio_query" && req.method === "POST") {
         res.setHeader("Content-Type", "application/json");
-        return res.end(JSON.stringify({ text: url.searchParams.get("text"), speedScale: 1 }));
+        // 本物と同じ形：文字ごとに 1 モーラ（0.12 秒）。「、」「。」で区切って、区切りに息つぎを入れる
+        const text = url.searchParams.get("text") || "";
+        const phrases = text.split(/[、。！？!?]/).filter(Boolean).map((part, i, arr) => ({
+          moras: Array.from(part).map((ch) => ({ text: ch, consonant_length: 0.04, vowel_length: 0.08 })),
+          pause_mora: i < arr.length - 1 ? { text: "、", vowel_length: 0.2 } : null,
+        }));
+        return res.end(JSON.stringify({ text, speedScale: 1, accent_phrases: phrases }));
       }
       if (url.pathname === "/synthesis" && req.method === "POST") {
         const q = JSON.parse(body || "{}");

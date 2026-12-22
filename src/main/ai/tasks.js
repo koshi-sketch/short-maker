@@ -18,7 +18,8 @@ function obj(properties) {
 }
 
 const SPEC_SCHEMA = obj({
-  unit: { type: "string", enum: ["line", "char"] },
+  unit: { type: "string", enum: TelopFX.UNITS },
+  wordMode: { type: "string", enum: TelopFX.WORD_MODES },
   stagger: NUM,
   duration: NUM,
   easing: { type: "string", enum: TelopFX.EASINGS },
@@ -37,6 +38,8 @@ const SPEC_SCHEMA = obj({
     font: { type: "string", enum: TelopFX.FONT_NAMES },
     position: { type: "string", enum: TelopFX.POSITIONS },
     shadow: BOOL,
+    activeColor: STR,
+    activeScale: NUM,
     glowColor: STR,
     glowSize: NUM,
     accentColor: STR,
@@ -47,8 +50,10 @@ const SPEC_SCHEMA = obj({
 });
 
 const SPEC_GUIDE = `テロップの出方は次の JSON で表す（画面は 1080×1920 の縦動画、座標の単位は px）。
-- unit: "line" ならテロップ全体がまとめて動く。"char" なら一文字ずつ順に動く
-- stagger: unit が "char" のとき、次の文字が動き出すまでの秒（0〜0.5）
+- unit: "line" ならテロップ全体がまとめて動く。"char" なら一文字ずつ順に動く。
+  "word" なら言葉ごと（「今日は / これを / 紹介します」）に、ナレーションのしゃべりに合わせて動く（TikTok の字幕の定番）
+- wordMode: unit が "word" のとき。"pop" は言葉が順に出てくる。"karaoke" は全部出しておいて、今しゃべっている言葉だけ activeColor で少し大きくする
+- stagger: unit が "char" のとき、次の文字が動き出すまでの秒（0〜0.5）。"word" でナレーションが無いときは、次の言葉までの秒
 - duration: 1 単位（全体または一文字）の登場にかける秒（0.01〜3）。0.01 にすると瞬間的に出る
 - easing: 動きの緩急。linear / easeOut（なめらかに止まる）/ easeInOut / back（少し行き過ぎて戻る）/ elastic（びよんと弾む）/ bounce（床で跳ねる）
 - from: 登場前の状態。ここから通常の状態へ動く
@@ -66,6 +71,8 @@ const SPEC_GUIDE = `テロップの出方は次の JSON で表す（画面は 10
   strokeColor（フチの色）、strokeWidth（フチの太さ 0〜30、0 でフチなし）、outerStrokeColor・outerStrokeWidth（フチのさらに外側のフチ。二重フチ。0 でなし）、
   fontScale（文字の大きさ 0.4〜2.5、1 が標準）、font（gothic: ゴシック / mincho: 明朝。高級感 / maru: 丸ゴシック。かわいい）、
   position（bottom / center / top）、shadow（影）、glowColor・glowSize（光る文字。ネオン風。glowSize 0〜60、0 で光らない）、
+  activeColor・activeScale（wordMode が karaoke のとき、今しゃべっている言葉の色と大きさ 1〜1.6）、
+  position の header は画面のいちばん上（通しタイトル向け）、
   accentColor・accentScale（**強調** の文字の色と大きさの倍率 1〜2.5）、subColor（~~打ち消し~~ の文字の色。"" なら color と同じ）、badgeColor（[バッジ] の札の色）
 
 テロップの文言の中では次の飾りが使える（値段や割引を見せるとき。TikTok Shop の商品紹介のような見せ方）:
@@ -122,6 +129,8 @@ const REVISION_SCHEMA = obj({
       trimStart: NUM,
     }),
   },
+  hookText: STR,
+  hookStyle: STR,
   bgm: NULLABLE_STR,
   bgmVolume: NUM,
   voiceId: NULLABLE_INT,
@@ -162,6 +171,8 @@ async function revise(cfg, { project, instruction, catalog }, onModelPicked) {
       audioVolume: c.audioVolume ?? 1,
       trimStart: c.trimStart || 0,
     })),
+    hookText: (project.hook && project.hook.text) || "",
+    hookStyle: (project.hook && project.hook.style) || "hookBlack",
     bgm: project.bgm && project.bgm.file ? bgmByFile.get(project.bgm.file) || null : null,
     bgmVolume: (project.bgm && project.bgm.volume) ?? 0.25,
     voiceId: project.narration && project.narration.voiceId != null ? project.narration.voiceId : null,
@@ -176,6 +187,12 @@ async function revise(cfg, { project, instruction, catalog }, onModelPicked) {
 - cuts はすべてのカットを、今と同じ順番・同じ数で返す（カットの追加・削除・並べ替えはできない）。変えない項目は今の値のまま返す
 - telopText を書き換えるときは 2 行まで、1 行は全角 ${TelopFX.LINE_CHARS} 文字まで（英数字は 2 文字で全角 1 文字ぶん）。意味の切れ目で \\n を入れて改行する
 - telopStyle は「使えるテロップの出方」の id のどれか。用意された出方で足りないときだけ newStyles に新しい出方を作り、telopStyle に "new:<key>" と書く
+- hookText は通しタイトル（動画の最初から最後まで画面のいちばん上に出す見出し）。最初の 1 秒で「何の動画か」と「続きを見る理由」が伝わる言葉
+  （例：「**乾燥肌**の人は\\n絶対見て」「買ってよかった\\nコスメ3選」）。1 行は全角 9 文字まで・2 行まで。いらなければ空文字。
+  hookStyle はその出方の id（ふだんは hookBlack・hookYellow・hookRed のどれか）
+- ナレーションがあるカットで TikTok らしくしたいときは、telopStyle に wordPop（しゃべりに合わせて言葉が順に出る）か karaoke（今しゃべっている言葉だけ黄色）が合う。
+  そのときテロップはナレーションとほぼ同じ文にする
+- 商品紹介の最後のカットは effect に ctaBuy（「購入はこちらから」と左下の商品リンクへの矢印、真ん中に「チェックしてみてね♡」）が合う。そのカットのテロップは空か短く（下や真ん中のテロップは自動で上に寄せる）
 - se・bgm は「使える効果音」「使える BGM」の名前のどれか、または null（なし）。一覧にない名前は書かない
 - voiceId は「使える声」の id。カットの voiceId が null なら全体の声（voiceId）を使う
 - durationMode が "auto" ならカットの長さはナレーションに合わせて自動で決まる。秒数を指定したいときは "manual" と duration（秒）
@@ -248,6 +265,14 @@ function applyRevision(project, out, catalog) {
     c.trimStart = num(oc.trimStart, c.trimStart || 0, 0, 36000);
   }
 
+  p.hook = Object.assign({ text: "", style: "hookBlack" }, p.hook || {});
+  if (typeof out.hookText === "string") p.hook.text = out.hookText.replace(/\\n/g, "\n").slice(0, 60);
+  if (typeof out.hookStyle === "string") {
+    let hs = out.hookStyle;
+    if (hs.startsWith("new:")) hs = keyToId.get(hs.slice(4)) || p.hook.style;
+    if (styleIds.has(hs)) p.hook.style = hs;
+  }
+
   p.bgm = p.bgm || { file: null, volume: 0.25 };
   if (out.bgm === null) p.bgm.file = null;
   else if (bgmByName.has(out.bgm)) p.bgm.file = bgmByName.get(out.bgm);
@@ -281,6 +306,8 @@ const AUTO_SCHEMA = obj({
       audioVolume: NUM,
     }),
   },
+  hookText: STR,
+  hookStyle: STR,
   bgm: NULLABLE_STR,
   bgmVolume: NUM,
   voiceId: NULLABLE_INT,
@@ -317,6 +344,12 @@ async function autoPlan(cfg, { request, materials, catalog, customStyles = [] },
 - telopText はそのカットのテロップ。短く、2 行まで。1 行は全角 ${TelopFX.LINE_CHARS} 文字まで（英数字は 2 文字で全角 1 文字ぶん。fontScale を大きくした出方ならその分減らす）。
   入りきらないと途中で折り返されて読みにくいので、意味の切れ目で \\n を入れて改行する。要らないカットは空文字
 - telopStyle は「使えるテロップの出方」の id。合うものが無いときだけ newStyles に作り、telopStyle に "new:<key>" と書く。全カットばらばらにせず、統一感を出す（強調したいカットだけ変える）
+- hookText は通しタイトル（動画の最初から最後まで画面のいちばん上に出す見出し）。最初の 1 秒で「何の動画か」と「続きを見る理由」が伝わる言葉
+  （例：「**乾燥肌**の人は\\n絶対見て」「買ってよかった\\nコスメ3選」）。1 行は全角 9 文字まで・2 行まで。いらなければ空文字。
+  hookStyle はその出方の id（ふだんは hookBlack・hookYellow・hookRed のどれか）
+- ナレーションがあるカットで TikTok らしくしたいときは、telopStyle に wordPop（しゃべりに合わせて言葉が順に出る）か karaoke（今しゃべっている言葉だけ黄色）が合う。
+  そのときテロップはナレーションとほぼ同じ文にする
+- 商品紹介の最後のカットは effect に ctaBuy（「購入はこちらから」と左下の商品リンクへの矢印、真ん中に「チェックしてみてね♡」）が合う。そのカットのテロップは空か短く（下や真ん中のテロップは自動で上に寄せる）
 - narrationText は読み上げる文（話し言葉で、1 カット 1〜2 文）。${voices.length ? "要らないカットは空文字" : "いまは VOICEVOX につながっていないので、すべて空文字にする"}
 - durationMode: ナレーションがあるカットは "auto"（読み終わる長さになる）。ないカットは "manual" にして duration（秒）を決める
 - keepAudio は、素材の元の音（話し声や環境音）を聞かせたいときだけ true。audioVolume は元の音の音量（1 が等倍）

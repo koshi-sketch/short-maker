@@ -5,7 +5,7 @@
 
 ## 流れ（8 ステップ）
 
-1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 24 種 + 文章で指示して AI が作る）
+1 カット数と素材（カットごとに動画か写真 1 つ）→ 2 テロップ文言 → 3 テロップの出方（プリセット 31 種 + 文章で指示して AI が作る）
 → 4 BGM（ShortMaker フォルダの bgm/）→ 5 効果音（se/、カットごと）→ 6 ナレーション（VOICEVOX、カットごとに別の文）
 → 7 生成 → 8 レビューと修正（文章で指示 → AI が設定を書き換えて作り直す）
 
@@ -39,7 +39,17 @@
   - プリセット 11〜15（priceBoom・saleTag・headCard・tsukkomi・coupon）は TikTok Shop の商品紹介風、
     16〜24（aori・comment・neon・gold・ranking・review・timeSale・kawaii・kaisetsu）はバラエティ・SNS の定番。
     `sample` は一覧のプレビューで、カットにテロップが無いときに出す文
-  - 画面演出（`EFFECTS` / `drawEffect` / `effectIsStatic`）：カットの `effect: {type, color}`。none・shuchu・kirakira・confetti・hearts・flash・spotlight・gaan・speed。
+  - unit `word`（言葉ごと）：`wordIndexes` が Intl.Segmenter で区切り、助詞・助動詞（`PARTICLES`）と記号は前へ、漢字どうし・カタカナどうしはつなげる。
+    `wordMode` が pop（順に出る）/ karaoke（今の言葉だけ `activeColor`・`activeScale`）。時刻は `drawFrame` の `opts.speech`
+    （`{ start: カット頭からの秒, marks: [[読んだ割合, 秒]] }`）から `wordTimes` で決める。無ければ `stagger` 秒ごと。word のカットは毎コマ描く
+  - `voicevox.js` の `speechMarks`：audio_query のモーラ（子音 + 母音）と息つぎから読み上げの時刻を作る。`render.js` が `narration.marks` に入れる
+    （取れなければ頭と終わりの無音を除いて均等）
+  - 位置 `header`（画面のいちばん上・TikTok のタブにかからない）。プリセット 25〜31：wordPop・karaoke・keyword・simple・hookBlack・hookYellow・hookRed
+  - 通しタイトル：プロジェクトの `hook: {text, style}`。`render.js` の `hookOf` が位置を header にしてジョブの `hook` に入れ、
+    画面側が全コマに描く（動画の頭で 1 回だけ出てくる）。AI は `hookText`・`hookStyle` で書き換える
+  - 画面演出（`EFFECTS` / `drawEffect` / `effectIsStatic`）：カットの `effect: {type, color}`。none・shuchu・kirakira・confetti・hearts・flash・spotlight・gaan・speed・
+    ctaBuy（購入はこちら↙︎ + チェックしてみてね♡）・ctaSave・ctaProfile。CTA の矢印の先は `TIKTOK_UI`（TikTok の画面の割合）。
+    `specForEffect`：ctaBuy のカットは下・真ん中のテロップを上に寄せる。`drawSafeZone` は 3. のプレビューだけに出す TikTok の UI の目安
     テロップのコマ（PNG）にテロップより先に描く。並びはカットの番号から作る乱数で決まり、プレビューと書き出しで同じ。動く演出のカットは毎コマ書き出す
 - `src/main/ai/` … AI の切り替え口
   - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
@@ -110,4 +120,8 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
 - ほかの Mac で使う準備（2026-12-20）：ユーザーの目標は「どのパソコンでも、好きな AI をつないで使える」。
   対象は自分のほかの Mac（Apple シリコン）。Windows・Intel の Mac・人に配るための正式な署名は要らない（ユーザーが決めた。
   一度 Intel 向けの書き出しと Developer ID の署名を作ったが、使わないので外した）。はじめての Mac での「はじめに」を足した
+- TikTok の字幕（2026-12-22、クラウドで test:render / test:ai / npm test が通った）：ユーザーが「全部入れたい」と頼んだ
+  ワードポップ・カラオケ字幕（VOICEVOX に同期）・通しタイトル・キーワード色・控えめ字幕・CTA 3 種（保存してね・続きはプロフで、
+  ユーザー指定の「購入はこちらから↙︎ + センターにチェックしてみてね♡」）・TikTok の UI の目安線を足した。
+  偽の VOICEVOX も audio_query にモーラを返すようにした。本物の VOICEVOX での同期のずれ・Mac（Chromium の Intl.Segmenter）での区切りはまだ確かめていない
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

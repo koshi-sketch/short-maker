@@ -25,17 +25,20 @@
   };
   var FONT_NAMES = ["gothic", "mincho", "maru"];
   var BOX_SHAPES = ["rect", "bubble"];
+  var UNITS = ["line", "char", "word"]; // word：言葉ごと（しゃべりに合わせて 1 語ずつ）
+  var WORD_MODES = ["pop", "karaoke"]; // pop：言葉が順に出てくる / karaoke：全部出しておき、今しゃべっている言葉だけ色を変える
   var BASE_FONT_PX = 96;
   var TELOP_DELAY = 0.1; // カットが始まってからテロップが動き出すまで（秒）
 
   var EASINGS = ["linear", "easeOut", "easeInOut", "back", "elastic", "bounce"];
   var EMPHASIS = ["none", "shake", "pulse", "float", "blink"];
   var EXITS = ["none", "fade", "slideDown", "zoomOut"];
-  var POSITIONS = ["bottom", "center", "top"];
+  var POSITIONS = ["bottom", "center", "top", "header"]; // header は画面のいちばん上（通しのフックタイトル向け）
 
   var DEFAULT_SPEC = {
     unit: "line",
-    stagger: 0.06,
+    stagger: 0.06, // char：文字の間隔（秒）。word：ナレーションが無いときの言葉の間隔（秒）
+    wordMode: "pop",
     duration: 0.45,
     easing: "easeOut",
     from: { opacity: 0, x: 0, y: 0, scale: 1, rotate: 0, blur: 0 },
@@ -57,6 +60,8 @@
       font: "gothic",
       position: "bottom",
       shadow: true,
+      activeColor: "#ffe14d", // word の karaoke で、今しゃべっている言葉の色
+      activeScale: 1.12,
       glowColor: "#00e5ff", // 光る文字（ネオン）。glowSize が 0 なら光らない
       glowSize: 0,
       // 文言の中の飾り：**強調** / ~~打ち消し~~ / [バッジ]
@@ -366,6 +371,103 @@
           accentColor: "#ffe14d", accentScale: 1,
         },
       }),
+    },    // ── TikTok の字幕の定番（2026） ──
+    {
+      id: "wordPop",
+      name: "ワードポップ",
+      sample: "今日は**これ**を\n紹介します！",
+      spec: spec({
+        unit: "word",
+        wordMode: "pop",
+        stagger: 0.3,
+        duration: 0.22,
+        easing: "back",
+        from: { opacity: 0, scale: 0.4, y: 18 },
+        style: { color: "#ffffff", strokeColor: "#000000", strokeWidth: 11, fontScale: 1.05, position: "bottom", accentColor: "#ffe14d", accentScale: 1.1 },
+      }),
+    },
+    {
+      id: "karaoke",
+      name: "カラオケ字幕",
+      sample: "今日は**これ**を\n紹介します！",
+      spec: spec({
+        unit: "word",
+        wordMode: "karaoke",
+        stagger: 0.3,
+        duration: 0.25,
+        easing: "easeOut",
+        from: { opacity: 0, y: 30 },
+        style: {
+          color: "#ffffff", strokeColor: "#000000", strokeWidth: 11, fontScale: 1, position: "bottom",
+          activeColor: "#ffe14d", activeScale: 1.14, accentColor: "#ffffff", accentScale: 1,
+        },
+      }),
+    },
+    {
+      id: "keyword",
+      name: "キーワード色",
+      sample: "毛穴が**消えた**\n洗顔の正体",
+      spec: spec({
+        unit: "line",
+        duration: 0.3,
+        easing: "easeOut",
+        from: { opacity: 0, y: 24 },
+        style: { color: "#ffffff", strokeColor: "#000000", strokeWidth: 11, fontScale: 1, position: "bottom", accentColor: "#ffe14d", accentScale: 1 },
+      }),
+    },
+    {
+      id: "simple",
+      name: "控えめ字幕",
+      sample: "泡立てずに\nそのまま使えます",
+      spec: spec({
+        unit: "line",
+        duration: 0.25,
+        easing: "easeOut",
+        from: { opacity: 0 },
+        style: { color: "#ffffff", strokeColor: "#1a1a1a", strokeWidth: 4, shadow: true, fontScale: 0.72, position: "bottom", accentColor: "#ffe14d", accentScale: 1 },
+      }),
+    },
+    // ── 通しのフックタイトル向け（2. の「通しタイトル」で選ぶ。カットのテロップにも使える） ──
+    {
+      id: "hookBlack",
+      name: "見出し：黒帯",
+      sample: "**乾燥肌**の人は\n絶対見て",
+      spec: spec({
+        unit: "line",
+        duration: 0.3,
+        easing: "easeOut",
+        from: { opacity: 0, y: -40 },
+        box: { enabled: true, color: "#000000", opacity: 0.82, radius: 0.12 },
+        style: { color: "#ffffff", strokeWidth: 0, shadow: false, fontScale: 0.85, position: "header", accentColor: "#ffe14d", accentScale: 1 },
+      }),
+    },
+    {
+      id: "hookYellow",
+      name: "見出し：黄色帯",
+      sample: "**買ってよかった**\nコスメ3選",
+      spec: spec({
+        unit: "line",
+        duration: 0.3,
+        easing: "easeOut",
+        from: { opacity: 0, y: -40 },
+        box: { enabled: true, color: "#ffe14d", opacity: 1, radius: 0.12 },
+        style: { color: "#111111", strokeWidth: 0, shadow: false, fontScale: 0.85, position: "header", accentColor: "#e60012", accentScale: 1 },
+      }),
+    },
+    {
+      id: "hookRed",
+      name: "見出し：赤フチ",
+      sample: "知らないと**損**する\n洗顔のコツ",
+      spec: spec({
+        unit: "line",
+        duration: 0.3,
+        easing: "back",
+        from: { opacity: 0, scale: 0.6 },
+        style: {
+          color: "#ffffff", strokeColor: "#e60012", strokeWidth: 10, outerStrokeColor: "#ffffff", outerStrokeWidth: 5,
+          fontScale: 0.95, position: "header", accentColor: "#ffe14d", accentScale: 1.1,
+        },
+      }),
     },
   ];
 
@@ -395,7 +497,8 @@
     var b = s.box || {};
     var st = s.style || {};
     return {
-      unit: pick(s.unit, ["line", "char"], d.unit),
+      unit: pick(s.unit, UNITS, d.unit),
+      wordMode: pick(s.wordMode, WORD_MODES, d.wordMode),
       stagger: num(s.stagger, d.stagger, 0, 0.5),
       duration: num(s.duration, d.duration, 0.01, 3),
       easing: pick(s.easing, EASINGS, d.easing),
@@ -437,6 +540,8 @@
         font: pick(st.font, FONT_NAMES, d.style.font),
         position: pick(st.position, POSITIONS, d.style.position),
         shadow: bool(st.shadow, d.style.shadow),
+        activeColor: color(st.activeColor, d.style.activeColor),
+        activeScale: num(st.activeScale, d.style.activeScale, 1, 1.6),
         glowColor: color(st.glowColor, d.style.glowColor),
         glowSize: num(st.glowSize, d.style.glowSize, 0, 60),
         accentColor: color(st.accentColor, d.style.accentColor),
@@ -622,6 +727,65 @@
     });
   }
 
+  // ── 言葉の区切り ──────────────────────────────────────
+  // 空白があれば空白で、無ければ日本語の単語の区切り（Intl.Segmenter）で分け、助詞（ひらがな 2 文字まで）と記号は前の言葉につける。
+  // 「今日は / テストの / 日」のような文節に近いまとまりになる。**強調** などの飾りのまとまりは分けない。段落の頭は必ず新しい言葉。
+  var segmenter = null;
+  try {
+    if (typeof Intl !== "undefined" && Intl.Segmenter) segmenter = new Intl.Segmenter("ja", { granularity: "word" });
+  } catch (e) {}
+
+  // 前の言葉につける助詞・助動詞など（「これ」「それ」のような言葉はつけない）
+  var PARTICLES = /^(は|が|を|に|で|と|も|の|へ|や|か|ね|よ|な|わ|ぞ|さ|し|て|た|だ|ば|から|まで|より|って|けど|ので|のに|です|ます|でした|ました|ません|ない|たい|てる|ている|ちゃう|じゃん|かな|よね|かも|だけ|しか|ほど|くらい|ぐらい|など|こと|もの)$/;
+
+  function segmentPara(str) {
+    var out = []; // 各文字が新しい言葉の頭か
+    var chars = Array.from(str);
+    var i;
+    if (/\S\s+\S/.test(str)) {
+      for (i = 0; i < chars.length; i++) out.push(i === 0 || (/\s/.test(chars[i - 1]) && !/\s/.test(chars[i])));
+      return out;
+    }
+    var segs = [];
+    if (segmenter) {
+      var it = segmenter.segment(str);
+      var arr = typeof it[Symbol.iterator] === "function" ? Array.from(it) : [];
+      arr.forEach(function (sg) { segs.push({ text: sg.segment, word: sg.isWordLike !== false }); });
+    } else {
+      for (i = 0; i < chars.length; i += 3) segs.push({ text: chars.slice(i, i + 3).join(""), word: true });
+    }
+    var KANJI = /[\u4e00-\u9fff\u3005]/;
+    var KATA = /[\u30a0-\u30ff]/;
+    segs.forEach(function (sg, k) {
+      var n = Array.from(sg.text).length;
+      var prev = k > 0 ? Array.from(segs[k - 1].text).pop() : "";
+      var first = Array.from(sg.text)[0] || "";
+      // 漢字どうし・カタカナどうしが続く（「美容」+「液」）、「ん」で始まる（「すごい」+「んです」）なら前とつなげる
+      var joined = (KANJI.test(prev) && KANJI.test(first)) || (KATA.test(prev) && KATA.test(first)) || first === "ん";
+      var particle = PARTICLES.test(sg.text) || joined;
+      var symbol = !sg.word || /^[\s\u3000-\u303f\uff01-\uff0f\uff1a-\uff20!-\/:-@\[-`{-~…ー〜♡♥★☆]+$/.test(sg.text);
+      var head = k === 0 || !(particle || symbol);
+      for (var j = 0; j < n; j++) out.push(j === 0 && head);
+    });
+    return out;
+  }
+
+  /** 文字ごとの言葉の番号（改行を除いた並び） */
+  function wordIndexes(paras) {
+    var idx = [];
+    var w = -1;
+    paras.forEach(function (items) {
+      var heads = segmentPara(items.map(function (it) { return it.ch; }).join(""));
+      items.forEach(function (it, i) {
+        var sameRun = i > 0 && it.run > 0 && it.run === items[i - 1].run;
+        var runHead = it.run > 0 && !sameRun; // **強調** などの飾りの頭は、必ず新しい言葉
+        if (i === 0 || runHead || (heads[i] && !sameRun)) w++;
+        idx.push(w);
+      });
+    });
+    return idx;
+  }
+
   function layout(ctx, W, H, text, s) {
     var px = BASE_FONT_PX * s.style.fontScale * (W / 1080);
     var maxWidth = W * 0.86;
@@ -648,7 +812,9 @@
     lines = measured;
     var lineHs = lines.map(function (l) { return px * lineScale(l) * 1.28; });
     var totalH = lineHs.reduce(function (a, b) { return a + b; }, 0);
-    var centerY = s.style.position === "top" ? H * 0.2 : s.style.position === "center" ? H * 0.5 : H * 0.74;
+    var pos = s.style.position;
+    var centerY = pos === "header" ? H * 0.12 : pos === "top" ? H * 0.22 : pos === "center" ? H * 0.5 : H * 0.72;
+    if (pos === "header") centerY = Math.max(centerY, totalH / 2 + H * 0.065); // 上の端（TikTok のタブ）にかからない
     // 大きい文字が画面の外に出ないように
     centerY = Math.min(H - totalH / 2 - H * 0.04, Math.max(totalH / 2 + H * 0.04, centerY));
     var top = centerY - totalH / 2;
@@ -682,10 +848,27 @@
       });
       y0 += lh;
     });
+    // 言葉の区切り（unit が word のときに使う）。g.word と、言葉ごとの中心・何文字目から始まるか
+    var words = [];
+    var wi = wordIndexes(paras);
+    chars.forEach(function (g, i) {
+      g.word = wi[i] || 0;
+      var w = words[g.word] || (words[g.word] = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, first: i });
+      w.x0 = Math.min(w.x0, g.x - g.w / 2);
+      w.x1 = Math.max(w.x1, g.x + g.w / 2);
+      w.y0 = Math.min(w.y0, g.y - g.px / 2);
+      w.y1 = Math.max(w.y1, g.y + g.px / 2);
+    });
+    words.forEach(function (w) {
+      w.x = (w.x0 + w.x1) / 2;
+      w.y = (w.y0 + w.y1) / 2;
+      w.frac = chars.length ? w.first / chars.length : 0;
+    });
     var pad = px * 0.35;
     return {
       px: px,
       chars: chars,
+      words: words,
       box: {
         x: (W - blockW) / 2 - pad,
         y: top - pad * 0.4,
@@ -709,7 +892,7 @@
 
   /** 登場アニメーションが終わる時刻（テロップが動き出してからの秒） */
   function entranceEnd(s, charCount) {
-    var n = s.unit === "char" ? Math.max(0, charCount - 1) : 0;
+    var n = s.unit === "char" ? Math.max(0, charCount - 1) : s.unit === "word" ? Math.max(0, Math.ceil(charCount / 3) - 1) : 0;
     // 帯（伸びない場合）は 0.15 秒でフェードインするので、それより早く止まったとは見なさない
     return Math.max(boxLead(s) + n * s.stagger + s.duration, s.box.enabled ? 0.16 : 0);
   }
@@ -720,6 +903,7 @@
     if (lt < 0) return true; // まだ何も出ていない
     var end = entranceEnd(s, charCount);
     if (lt < end) return false;
+    if (s.unit === "word") return false; // しゃべりに合わせて動くので、毎コマ描く
     if (s.emphasis.type === "blink") return false;
     if (s.emphasis.type === "pulse" || s.emphasis.type === "float") return s.emphasis.amount === 0;
     if (s.emphasis.type === "shake" && lt < end + 0.8) return false;
@@ -775,7 +959,8 @@
       ctx.strokeText(g.ch, 0, 0);
       ctx.shadowColor = "transparent";
     }
-    if (g.kind === "a") ctx.fillStyle = st.accentColor;
+    if (g.active) ctx.fillStyle = st.activeColor;
+    else if (g.kind === "a") ctx.fillStyle = st.accentColor;
     else if (g.kind === "s") ctx.fillStyle = st.subColor || st.color;
     else if (st.color2) {
       var gr = ctx.createLinearGradient(0, -px * 0.45, 0, px * 0.45);
@@ -831,7 +1016,35 @@
    * ctx: W×H の 2D コンテキスト（呼ぶ側でクリアしておく）
    * t: カット頭からの秒, cutDuration: カットの長さ（退場アニメーションに使う）
    */
-  function drawFrame(ctx, W, H, text, specIn, t, cutDuration) {
+  /**
+   * 言葉ごとの出る時刻（テロップが動き出してからの秒）と、karaoke で色が付いている間の終わり。
+   * speech（{ start: カット頭からナレーションが始まる秒, marks: [[読んだ割合 0〜1, ナレーションの頭からの秒], …] }）があれば、
+   * 言葉の前までの文字の割合を、読み上げの割合に当てて時刻を決める（漢字と読みの長さの違いはならされる）。無ければ stagger 秒ごと。
+   */
+  function wordTimes(L, s, lead, speech) {
+    var n = L.words.length;
+    var starts = [];
+    var ends = [];
+    var marks = speech && speech.marks && speech.marks.length > 1 ? speech.marks : null;
+    function at(f) {
+      for (var i = 1; i < marks.length; i++) {
+        if (f <= marks[i][0]) {
+          var a = marks[i - 1], b = marks[i];
+          var q = b[0] > a[0] ? (f - a[0]) / (b[0] - a[0]) : 0;
+          return a[1] + (b[1] - a[1]) * q;
+        }
+      }
+      return marks[marks.length - 1][1];
+    }
+    for (var w = 0; w < n; w++) {
+      starts.push(marks ? Math.max(0, speech.start + at(L.words[w].frac) - 0.06 - TELOP_DELAY - lead) : w * s.stagger);
+    }
+    var speechEnd = marks ? speech.start + marks[marks.length - 1][1] - TELOP_DELAY - lead : n * s.stagger;
+    for (w = 0; w < n; w++) ends.push(w + 1 < n ? starts[w + 1] : Math.max(starts[w] + 0.2, speechEnd));
+    return { starts: starts, ends: ends };
+  }
+
+  function drawFrame(ctx, W, H, text, specIn, t, cutDuration, opts) {
     if (!text || !String(text).trim()) return;
     var s = specIn && specIn.__normalized ? specIn : normalizeSpec(specIn);
     var lt = t - TELOP_DELAY;
@@ -918,7 +1131,37 @@
       ctx.filter = bl > 0.3 ? "blur(" + bl.toFixed(1) + "px)" : "none";
     }
 
-    if (textT >= 0) {
+    if (textT >= 0 && s.unit === "word" && L.words.length) {
+      var WT = wordTimes(L, s, lead, opts && opts.speech);
+      var karaoke = s.wordMode === "karaoke";
+      var stAll = karaoke ? stateAt(textT) : null;
+      if (karaoke && stAll.raw <= 0 && s.from.opacity <= 0) {
+        // まだ何も出ていない
+      } else {
+        L.words.forEach(function (w, wi) {
+          var active = karaoke && textT >= WT.starts[wi] && textT < WT.ends[wi];
+          var stw = karaoke ? stAll : stateAt(textT - WT.starts[wi]);
+          if (stw.raw <= 0 && s.from.opacity <= 0) return;
+          ctx.save();
+          applyFrom(stw, karaoke ? L.cx : w.x, karaoke ? L.cy : w.y);
+          if (karaoke) ctx.translate(w.x - L.cx, w.y - L.cy);
+          if (active) {
+            // 今しゃべっている言葉：少し大きく、activeColor で
+            var pop = 1 + (s.style.activeScale - 1) * Math.min(1, (textT - WT.starts[wi]) / 0.08);
+            ctx.scale(pop, pop);
+          }
+          for (var ci = w.first; ci < L.chars.length && L.chars[ci].word === wi; ci++) {
+            var g = L.chars[ci];
+            g.active = active;
+            ctx.save();
+            ctx.translate(g.x - w.x, g.y - w.y);
+            drawGlyph(ctx, g, s);
+            ctx.restore();
+          }
+          ctx.restore();
+        });
+      }
+    } else if (textT >= 0) {
       if (s.unit === "line") {
         var st = stateAt(textT);
         if (st.raw > 0 || s.from.opacity > 0) {
@@ -959,7 +1202,124 @@
     { id: "spotlight", name: "スポットライト", color: "#000000", hint: "商品に注目。まわりを暗くする" },
     { id: "gaan", name: "ガーン縦線", color: "#2b2bd9", hint: "がっかり・ショック。上から青い縦線" },
     { id: "speed", name: "スピード線", color: "#ffffff", hint: "勢い・速さ。横に流れる線" },
+    // TikTok の画面のボタンを指す締めの呼びかけ（位置は TikTok の画面に合わせてある。「目安線」で確かめられる）
+    { id: "ctaBuy", name: "購入はこちら↙︎", color: "#fe2c55", hint: "商品紹介の締め。左下の商品リンク（カート）へ矢印と、真ん中に「チェックしてみてね♡」" },
+    { id: "ctaSave", name: "保存してね", color: "#ffc300", hint: "役立ち情報の締め。右の保存ボタンへ矢印" },
+    { id: "ctaProfile", name: "続きはプロフで", color: "#25f4ee", hint: "続きもの・ほかの動画への誘導。右上のアイコンへ矢印" },
   ];
+
+  // TikTok の画面で、ボタンや説明文が重なるところ（1080×1920 に対する割合。アプリの版や機種で少し変わる）
+  var TIKTOK_UI = {
+    top: 0.065, // 上の「フォロー中 / おすすめ」
+    railX: 0.86, // 右の列（アイコン・いいね・コメント・保存・シェア）
+    railTop: 0.44,
+    railBottom: 0.86,
+    avatarY: 0.5,
+    saveY: 0.72,
+    bottom: 0.79, // 下の名前・説明文・商品リンク
+    cartX: 0.14, // 商品リンク（カート）のあたり
+    cartY: 0.805,
+  };
+
+  /** プレビューにだけ重ねる、TikTok の画面で隠れるところの目安 */
+  function drawSafeZone(ctx, W, H) {
+    var u = W / 1080;
+    ctx.save();
+    ctx.fillStyle = "rgba(255, 40, 90, 0.22)";
+    ctx.strokeStyle = "rgba(255, 90, 130, 0.9)";
+    ctx.lineWidth = 2 * u;
+    ctx.setLineDash([10 * u, 8 * u]);
+    var rects = [
+      [0, 0, W, H * TIKTOK_UI.top],
+      [W * TIKTOK_UI.railX, H * TIKTOK_UI.railTop, W * (1 - TIKTOK_UI.railX), H * (TIKTOK_UI.railBottom - TIKTOK_UI.railTop)],
+      [0, H * TIKTOK_UI.bottom, W, H * (1 - TIKTOK_UI.bottom)],
+    ];
+    rects.forEach(function (r) {
+      ctx.fillRect(r[0], r[1], r[2], r[3]);
+      ctx.strokeRect(r[0], r[1], r[2], r[3]);
+    });
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "700 " + Math.round(30 * u) + "px " + FONT_FAMILY;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("TikTok の説明文・商品リンク", 20 * u, H * TIKTOK_UI.bottom + 14 * u);
+    ctx.save();
+    ctx.translate(W * TIKTOK_UI.railX + 44 * u, H * TIKTOK_UI.railTop + 20 * u);
+    ctx.rotate(Math.PI / 2);
+    ctx.fillText("いいね・保存などのボタン", 0, 0);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /** 太い矢印（白いフチつき）。(x0,y0) から (x1,y1) へ */
+  function drawArrow(ctx, x0, y0, x1, y1, w, fill) {
+    var a = Math.atan2(y1 - y0, x1 - x0);
+    var len = Math.hypot(x1 - x0, y1 - y0);
+    var head = w * 2.6;
+    ctx.save();
+    ctx.translate(x0, y0);
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.moveTo(0, -w / 2);
+    ctx.lineTo(len - head, -w / 2);
+    ctx.lineTo(len - head, -w * 1.5);
+    ctx.lineTo(len, 0);
+    ctx.lineTo(len - head, w * 1.5);
+    ctx.lineTo(len - head, w / 2);
+    ctx.lineTo(0, w / 2);
+    ctx.closePath();
+    ctx.lineJoin = "round";
+    ctx.lineWidth = w * 0.5;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** フチつきの文字（演出の中の文字） */
+  function fxText(ctx, text, x, y, px, o) {
+    ctx.save();
+    ctx.font = (o.font === "mincho" ? "700 " : "800 ") + px + "px " + FONTS[o.font || "gothic"];
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    if (o.stroke) {
+      ctx.lineWidth = o.strokeWidth || px * 0.2;
+      ctx.strokeStyle = o.stroke;
+      ctx.strokeText(text, x, y);
+    }
+    ctx.fillStyle = o.fill;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  }
+
+  /** 角の丸い札に文字。幅は文字に合わせる */
+  function fxPill(ctx, text, x, y, px, bg, fg) {
+    ctx.save();
+    ctx.font = "800 " + px + "px " + FONT_FAMILY;
+    var tw = ctx.measureText(text).width;
+    var w = tw + px * 1.1, h = px * 1.6;
+    ctx.shadowColor = "rgba(0,0,0,0.35)";
+    ctx.shadowBlur = px * 0.3;
+    ctx.shadowOffsetY = px * 0.08;
+    ctx.fillStyle = bg;
+    boxPath(ctx, x - w / 2, y - h / 2, w, h, h / 2, 0);
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    ctx.fillStyle = fg;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y + px * 0.03);
+    ctx.restore();
+    return w;
+  }
+
+  /** 出てくるときに弾ませる（0.35 秒） */
+  function popIn(t) {
+    return ease("back", Math.min(1, Math.max(0, t / 0.35)));
+  }
   var EFFECT_IDS = EFFECTS.map(function (e) { return e.id; });
 
   function effectById(id) {
@@ -1122,6 +1482,56 @@
         }
         break;
       }
+      case "ctaBuy": {
+        // 「購入はこちらから」の札と、左下の商品リンク（カート）へ向かう矢印。真ん中に「チェックしてみてね♡」
+        var pb = popIn(t);
+        var bob = Math.sin(t * 7) * 14 * u; // 矢印を矢印の向きにぴょこぴょこ動かす
+        ctx.save();
+        ctx.translate(W * 0.38, H * 0.655);
+        ctx.scale(pb, pb);
+        fxPill(ctx, "購入はこちらから", 0, 0, 58 * u, col, "#ffffff");
+        ctx.restore();
+        if (t > 0.15) {
+          var ax0 = W * 0.31, ay0 = H * 0.69, ax1 = W * TIKTOK_UI.cartX + 10 * u, ay1 = H * (TIKTOK_UI.cartY - 0.035);
+          var dl = Math.hypot(ax1 - ax0, ay1 - ay0);
+          var dx = ((ax1 - ax0) / dl) * bob, dy = ((ay1 - ay0) / dl) * bob;
+          ctx.globalAlpha = Math.min(1, (t - 0.15) / 0.2);
+          drawArrow(ctx, ax0 + dx, ay0 + dy, ax1 + dx, ay1 + dy, 26 * u, col);
+          ctx.globalAlpha = 1;
+        }
+        if (t > 0.3) {
+          var pc = popIn(t - 0.3);
+          var beat = 1 + 0.06 * Math.max(0, Math.sin(t * 6)); // ドキドキ
+          ctx.save();
+          ctx.translate(W / 2, H * 0.47);
+          ctx.scale(pc * beat, pc * beat);
+          fxText(ctx, "チェックしてみてね♡", 0, 0, 76 * u, { font: "maru", fill: "#ff4f9a", stroke: "#ffffff", strokeWidth: 22 * u });
+          ctx.restore();
+        }
+        break;
+      }
+      case "ctaSave":
+      case "ctaProfile": {
+        var save = e.type === "ctaSave";
+        var label = save ? "保存してね" : "続きはプロフで";
+        var ty = H * (save ? TIKTOK_UI.saveY - 0.075 : TIKTOK_UI.avatarY - 0.07);
+        var tipY = H * (save ? TIKTOK_UI.saveY : TIKTOK_UI.avatarY);
+        var pp = popIn(t);
+        ctx.save();
+        ctx.translate(W * 0.6, ty);
+        ctx.scale(pp, pp);
+        fxPill(ctx, label, 0, 0, 58 * u, col, save ? "#1a1a1a" : "#111111");
+        ctx.restore();
+        if (t > 0.15) {
+          var bx0 = W * 0.7, by0 = ty + 52 * u, bx1 = W * (TIKTOK_UI.railX + 0.005), by1 = tipY;
+          var bl2 = Math.hypot(bx1 - bx0, by1 - by0);
+          var bb = Math.sin(t * 7) * 12 * u;
+          ctx.globalAlpha = Math.min(1, (t - 0.15) / 0.2);
+          drawArrow(ctx, bx0 + ((bx1 - bx0) / bl2) * bb, by0 + ((by1 - by0) / bl2) * bb, bx1 + ((bx1 - bx0) / bl2) * bb, by1 + ((by1 - by0) / bl2) * bb, 24 * u, col);
+          ctx.globalAlpha = 1;
+        }
+        break;
+      }
       case "speed": {
         n = 40;
         for (i = 0; i < n; i++) {
@@ -1135,6 +1545,20 @@
       }
     }
     ctx.restore();
+  }
+
+  /**
+   * 演出と重ならないようにテロップの位置を変えた出方。「購入はこちら↙︎」は左下へ矢印を出すので、下のテロップは上へ寄せる
+   */
+  function specForEffect(specIn, effectIn) {
+    var s = normalizeSpec(specIn);
+    var type = normalizeEffect(effectIn).type;
+    if (type === "ctaBuy" && (s.style.position === "bottom" || s.style.position === "center")) {
+      var o = JSON.parse(JSON.stringify(s));
+      o.style.position = "top";
+      return normalizeSpec(o);
+    }
+    return s;
   }
 
   /** 画面演出が、カット内の時刻 t で前のフレームと見た目が変わらないか */
@@ -1171,7 +1595,10 @@
     effectById: effectById,
     normalizeEffect: normalizeEffect,
     drawEffect: drawEffect,
+    drawSafeZone: drawSafeZone,
+    TIKTOK_UI: TIKTOK_UI,
     effectIsStatic: effectIsStatic,
+    specForEffect: specForEffect,
     layout: layout, // テスト用（折り返しの確認）
     BOX_SHAPES: BOX_SHAPES,
     TELOP_DELAY: TELOP_DELAY,
@@ -1180,6 +1607,8 @@
     presetById: presetById,
     entranceEnd: entranceEnd,
     isStatic: isStatic,
+    UNITS: UNITS,
+    WORD_MODES: WORD_MODES,
     drawFrame: drawFrame,
     wrapLines: wrapLines,
     LINE_CHARS: Math.floor((1080 * 0.86) / BASE_FONT_PX), // 標準の大きさで 1 行に入る全角の文字数

@@ -36,7 +36,7 @@ const fixtures = require("./fixtures.js");
   assert.strictEqual(sale.box.borderWidth, 6);
   assert.strictEqual(TelopFX.normalizeSpec({ style: { color2: "red", accentScale: 9 } }).style.color2, "", "色でない値はグラデーションなし");
   assert.strictEqual(TelopFX.normalizeSpec({ style: { accentScale: 9 } }).style.accentScale, 2.5);
-  assert.strictEqual(TelopFX.PRESETS.length, 24);
+  assert.strictEqual(TelopFX.PRESETS.length, 31);
   assert.deepStrictEqual(TelopFX.normalizeSpec({ style: { font: "comic" }, box: { shape: "star", skew: 99 } }).box, { ...TelopFX.DEFAULT_SPEC.box, skew: 30 });
   assert.strictEqual(TelopFX.normalizeSpec({ style: { font: "maru" } }).style.font, "maru");
   assert.ok(!TelopFX.isStatic(TelopFX.presetById("timeSale").spec, 3, 5, 6), "点滅は止まらない");
@@ -62,6 +62,33 @@ const fixtures = require("./fixtures.js");
   assert.ok(!TelopFX.effectIsStatic({ type: "shuchu" }, 3), "集中線は動き続ける");
   assert.ok(!TelopFX.effectIsStatic({ type: "flash" }, 0.1) && TelopFX.effectIsStatic({ type: "flash" }, 1), "フラッシュは光り終わったら止まる");
   console.log("OK 画面演出");
+
+  // 言葉の区切り（unit: word）：文節に近いまとまり。**強調** は 1 つ、空白があれば空白で
+  const words = (text) => {
+    const L = TelopFX.layout(mctx, 1080, 1920, text, TelopFX.prepared({ unit: "word" }));
+    const out = [];
+    L.chars.forEach((g) => (out[g.word] = (out[g.word] || "") + g.ch));
+    return out.map((w) => w.trim());
+  };
+  assert.deepStrictEqual(words("今日は**これ**を\n紹介します！"), ["今日は", "これを", "紹介します！"]);
+  assert.deepStrictEqual(words("Big sale today"), ["Big", "sale", "today"]);
+  assert.ok(TelopFX.presetById("karaoke").spec.unit === "word" && TelopFX.presetById("karaoke").spec.wordMode === "karaoke");
+  assert.ok(!TelopFX.isStatic(TelopFX.presetById("wordPop").spec, 5, 6, 10), "言葉ごとの字幕は毎コマ描く");
+  // 読み上げの時刻（VOICEVOX の audio_query から）
+  const marks = require("../src/main/voicevox.js").speechMarks({
+    speedScale: 2,
+    prePhonemeLength: 0.1,
+    accent_phrases: [
+      { moras: [{ consonant_length: 0.1, vowel_length: 0.1 }, { vowel_length: 0.2 }], pause_mora: { vowel_length: 0.4 } },
+      { moras: [{ vowel_length: 0.2 }, { vowel_length: 0.2 }] },
+    ],
+  });
+  assert.deepStrictEqual(marks, [[0, 0.05], [0.25, 0.15], [0.5, 0.25], [0.5, 0.45], [0.75, 0.55], [1, 0.65]]);
+  assert.strictEqual(require("../src/main/voicevox.js").speechMarks({ accent_phrases: [] }), null);
+  assert.ok(TelopFX.EFFECT_IDS.includes("ctaBuy") && !TelopFX.effectIsStatic({ type: "ctaBuy" }, 3), "購入はこちら（矢印が動き続ける）");
+  assert.strictEqual(TelopFX.specForEffect(TelopFX.presetById("fade").spec, { type: "ctaBuy" }).style.position, "top", "購入はこちら の矢印とテロップを重ねない");
+  assert.strictEqual(TelopFX.specForEffect(TelopFX.presetById("fade").spec, { type: "kirakira" }).style.position, "bottom");
+  console.log("OK 言葉ごとの字幕・読み上げの時刻・通しタイトル・CTA");
 
   // ffprobe の無い Mac では ffmpeg で素材を調べる。ffprobe と同じ結果になるか（HDR の判定も）
   const hlg = path.join(out, "hlg.mp4");
@@ -115,9 +142,19 @@ const fixtures = require("./fixtures.js");
       ],
       bgm: { file: f.bgm, volume: 0.3 },
       narration: { voiceId: 1, speed: 1.1 },
+      hook: { text: "**全部入り**の\nテスト", style: "hookYellow" },
       check(job) {
         assert.strictEqual(job.cuts[1].duration, 2.5);
         assert.ok(job.cuts[0].narration && job.cuts[0].narration.duration > 1);
+        // しゃべりの時刻：VOICEVOX のモーラから。割合も時刻も増えていき、最後は読み終わり（速さ 1.1 で割る）
+        const m = job.cuts[0].narration.marks;
+        assert.ok(m && m.length > 5, "読み上げの時刻がある");
+        for (let i = 1; i < m.length; i++) assert.ok(m[i][0] >= m[i - 1][0] && m[i][1] >= m[i - 1][1], "割合と時刻は増えていく");
+        assert.strictEqual(m[m.length - 1][0], 1);
+        assert.ok(Math.abs(m[m.length - 1][1] - (0.05 + 11 * 0.12) / 1.1) < 0.01, `読み終わりの時刻 ${m[m.length - 1][1]}`);
+        // 通しタイトルは、いつも画面のいちばん上
+        assert.strictEqual(job.hook.text, "**全部入り**の\nテスト");
+        assert.strictEqual(job.hook.spec.style.position, "header");
         assert.ok(job.cuts[0].keepAudio);
       },
     },

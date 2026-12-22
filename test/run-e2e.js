@@ -28,6 +28,8 @@ function mockAI() {
           { material: 0, trimStart: 2, telopText: "おまかせで\n作りました", telopStyle: "pop", narrationText: "おまかせで作りました", voiceId: null, se: "ポン", seOffset: 0, durationMode: "auto", duration: 3, keepAudio: false, audioVolume: 1 },
           { material: 2, trimStart: 0, telopText: "写真で締め", telopStyle: "new:shine", effect: "confetti", narrationText: "", voiceId: null, se: null, seOffset: 0, durationMode: "manual", duration: 2, keepAudio: false, audioVolume: 1 },
         ],
+        hookText: "おまかせの\nテスト",
+        hookStyle: "hookRed",
         bgm: "テスト曲",
         bgmVolume: 0.2,
         voiceId: 2,
@@ -156,6 +158,9 @@ async function saveSettings(page) {
     await page.click("#btn-next");
     const texts = ["~~3,518円~~ [-93%]\n**259**円", "縦の動画も入る", "写真にもテロップ！"];
     for (let i = 0; i < 3; i++) await page.fill(`textarea[data-cut="${i}"]`, texts[i]);
+    // 通しタイトル（全カットの上に出し続ける見出し）
+    await page.fill("#hook-text", "**テスト**の人は\n絶対見て");
+    await page.selectOption("#hook-style", "hookYellow");
     await shot("2-telop");
 
     // 設定：AI を Gemini に切り替える（Claude のキーは前の形式から引き継がれている）
@@ -177,12 +182,17 @@ async function saveSettings(page) {
     // 3. テロップの出方（プリセットと、Gemini で作るカスタム）
     await page.click("#btn-next");
     assert.strictEqual((await page.innerText("#btn-make-style")).trim(), "Gemini で作る");
-    await page.click('.card[data-style="saleTag"]'); // TikTok Shop 風の値札（強調・打ち消し・バッジ）
+    await page.click('.card[data-style="karaoke"]'); // しゃべりに合わせて今の言葉だけ黄色（強調・打ち消し・バッジも入った文で）
     await page.click(".cutlist .item >> nth=1");
     await page.click('.card[data-style="timeSale"]'); // 斜めの帯・点滅
     await page.click('.card[data-style="charBounce"]');
     await page.click('.card[data-effect="kirakira"]'); // 画面演出
     await page.click(".cutlist .item >> nth=2");
+    await page.click('.card[data-effect="ctaBuy"]'); // 購入はこちら↙︎ と チェックしてみてね♡
+    await page.check("#safe-zone"); // TikTok のボタンが重なる範囲
+    await page.waitForTimeout(600);
+    await shot("3-style-safezone");
+    await page.uncheck("#safe-zone");
     await page.fill("#style-instruction", "くるっと回って黄色で出る");
     await page.click("#btn-make-style");
     await page.waitForSelector(".card.custom .name:has-text('回って登場')");
@@ -284,6 +294,7 @@ async function saveSettings(page) {
     assert.strictEqual(p3.cuts[0].se.file, f.se1);
     assert.strictEqual(p3.cuts[1].durationMode, "manual");
     assert.strictEqual(p3.cuts[1].effect.type, "confetti", "おまかせで画面演出も選べる");
+    assert.deepStrictEqual(p3.hook, { text: "おまかせの\nテスト", style: "hookRed" }, "おまかせで通しタイトルも作る");
     assert.strictEqual(p3.bgm.file, f.bgm);
     assert.strictEqual(p3.narration.voiceId, 2);
     assert.deepStrictEqual(p3.customStyles.map((s) => s.name), ["回って登場", "きらっと"], "前に作った出方も引き継ぐ");

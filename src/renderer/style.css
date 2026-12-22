@@ -139,3 +139,12 @@ h3 { font-size: 15px; margin: 22px 0 10px; }
 .checklist .mark { width: 20px; text-align: center; font-weight: 700; color: var(--accent2); }
 .checklist li.done .mark { color: var(--ok); }
 .checklist li.done b { opacity: 0.7; }
+
+/* 通しタイトル */
+.box.hook { margin-bottom: 14px; }
+.box.hook h3 { margin: 0 0 4px; }
+.box.hook .row { align-items: flex-start; }
+.box.hook textarea { flex: 1; }
+/* プレビューの下の「TikTok の範囲を表示」 */
+.stage-col { display: flex; flex-direction: column; gap: 6px; }
+.safe-toggle { display: flex; align-items: center; gap: 4px; cursor: pointer; }
