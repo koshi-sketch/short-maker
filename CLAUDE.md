@@ -61,6 +61,14 @@
   - `tasks.js` の `autoPlan` がおまかせ。返答の cuts は `material`（素材の番号）付きで、`buildAutoProject` が素材を当ててから `applyRevision` で中身を当てる。
     そのあと開始位置を素材の長さに収める・ナレーションの無いカットは秒数指定にする・VOICEVOX が無ければナレーションを消す
   - おまかせのカットは 3〜10 個（`MAX_CUTS` = 10）。画面でカット数（1〜10）を選ぶと、依頼の文に「（カットは N 個にする）」を足して渡す
+- まとめて作る（1〜100 本）：`tasks.js` の `batchPlan`（`BATCH_SCHEMA` = variants の配列、5 本ずつ・作ったパターンの要約を渡す）と `src/main/batch.js`
+  - `signature`（素材の使う場所を 2 秒ごとのまとまりで・冒頭・通しタイトル・テロップ・ナレーション・BGM）、`tooClose`（並びが同じ、
+    または使う場所が 8 割以上同じで冒頭・言葉・BGM のうち 2 つ以上同じ）、`makeDistinct`（使う場所をずらす → 冒頭を入れ替え → BGM を替える。だめなら捨てて頼み直す）
+  - `frameHashes` / `similarPairs`：書き出した動画の冒頭 0.5 秒と 10〜90% の 5 コマを 9×8 の白黒にした dHash で比べる（冒頭の差 4 以下か平均 6 以下で似すぎ）
+  - 作業フォルダ `output/まとめて_日時/`：`batch.json`（items の status：待ち・書き出し中・完了・失敗）と `一覧.csv`（BOM 付き）。`latestUnfinished` で続きから
+  - main の IPC `batch:plan` / `batch:save` / `batch:load` / `batch:latest` / `batch:check`。`render.plan` の 4 番目の引数 `{ outputDir, outputName }` で書き出し先を決める
+  - 画面は `openBatch`。1 本の書き出しは `renderProject`（7. の生成と共通）
+  - 方針（ユーザーと決めた）：似ているのはよいが同じにはしない（TikTok Shop の重複判定で止められるため）。違いは中身で作り、ノイズやメタデータだけの加工はしない
 - `src/main/auto.js` … おまかせの下ごしらえ（Electron に依存しない）。`collect`（ファイル・フォルダ → 動画と写真）、`describe`（長さ・音の有無と静止画）
 - `src/main/voicevox.js` … VOICEVOX の HTTP API（既定 `http://127.0.0.1:50021`）
 - `src/renderer/app.js` … 画面（ライブラリなしの素の DOM。`h()` で組み立てる）
@@ -72,7 +80,8 @@
 
 ```sh
 npm run test:render   # 書き出しだけ（音の組み合わせ 5 通り + ffprobe なしで ffmpeg だけで調べる場合）
-npm run test:ai       # AI 4 種類の呼び出し（偽の API サーバー）。おまかせの素材集め・静止画・画像の渡し方・組み立てもここ
+npm run test:ai       # AI 4 種類の呼び出し（偽の API サーバー）。おまかせの素材集め・静止画・画像の渡し方・組み立てもここ。
+                      # あわせて test/batch-test.js（まとめて作るの指紋・ずらし・5 本ずつの計画・見た目の比較・作業フォルダ）
 npm i --no-save playwright && npm test   # アプリを起動して 1〜8 とおまかせを画面から操作（Linux では xvfb-run -a npm test）
 ```
 
@@ -130,4 +139,6 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   中身は新しい ShortMaker.app・BGM 47 曲・効果音 320 個・はじめに.txt・空の 素材 と output（元の素材と書き出した動画は入れていない）。
   mini で test:render が通り、zip を別の場所に展開して、曲と効果音が元と同じ・署名の確認が通る・起動して展開先のフォルダを使うことを確かめた。
   MacBook での起動はまだ
+- まとめて作る（2026-12-23、クラウドで test:render / test:ai / npm test が通った。npm test で 3 本を画面から作り、2 本目と 3 本目がずらされ、似すぎの確認まで動く）。
+  本物の AI・実際の素材・100 本での時間はまだ確かめていない
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API

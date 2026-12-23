@@ -213,7 +213,8 @@ function cleanupOldJobs() {
  * settings: { voicevoxUrl, ffmpegPath, ffprobePath, outputDir }
  * log: (message) => void
  */
-async function plan(project, settings, log = () => {}) {
+/** opts: { outputDir, outputName }（まとめて作るときの書き出し先。無ければ output/short_日時.mp4） */
+async function plan(project, settings, log = () => {}, opts = {}) {
   cleanupOldJobs();
   const { ffprobe } = tools(settings);
   const id = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14) + "-" + crypto.randomBytes(3).toString("hex");
@@ -319,8 +320,8 @@ async function plan(project, settings, log = () => {}) {
 
   const stamp = new Date();
   const pad = (n) => String(n).padStart(2, "0");
-  const outName = `short_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}_${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}.mp4`;
-  const outputDir = settings.outputDir || dir;
+  const outName = opts.outputName || `short_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}_${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}.mp4`;
+  const outputDir = opts.outputDir || settings.outputDir || dir;
   fs.mkdirSync(outputDir, { recursive: true });
 
   const job = {

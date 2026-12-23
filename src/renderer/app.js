@@ -958,6 +958,26 @@ function updateGenStatus() {
   log.scrollTop = log.scrollHeight;
 }
 
+/**
+ * 1 本書き出す（準備 → テロップのコマ → ffmpeg）。生成（7.）と、まとめて作る の両方で使う。
+ * opts: render.plan の { outputDir, outputName }。hooks: { phase, job, progress(0〜1, 画面を更新するか), cancelled }
+ */
+async function renderProject(project, opts, hooks) {
+  hooks.phase("1/3 準備（素材の確認とナレーションの作成）");
+  const job = await api.render.plan(project, opts);
+  hooks.job && hooks.job(job);
+  if (hooks.cancelled()) throw new Error("中止しました");
+  hooks.phase("2/3 テロップを描画中");
+  await renderTelopFrames(job, (k) => {
+    hooks.progress((k / job.frames) * 0.4, k % 15 === 0);
+    return hooks.cancelled();
+  });
+  if (hooks.cancelled()) throw new Error("中止しました");
+  hooks.phase("3/3 動画を書き出し中");
+  const out = await api.render.compose(job);
+  return { out, job };
+}
+
 async function generate() {
   if (state.render && state.render.running) return;
   const r = (state.render = { running: true, phase: "準備中…", progress: 0, log: [], job: null, cancelled: false });
@@ -969,24 +989,21 @@ async function generate() {
   if (STEPS[state.step].key === "generate") renderPanel();
   const t0 = performance.now();
   try {
-    r.phase = "1/3 準備（素材の確認とナレーションの作成）";
-    updateGenStatus();
-    const job = await api.render.plan(state.project);
-    r.job = job;
-    log(`長さ ${fmtSec(job.total)}・${job.frames} フレーム`);
-    if (r.cancelled) throw new Error("中止しました");
-
-    r.phase = "2/3 テロップを描画中";
-    await renderTelopFrames(job, (k) => {
-      r.progress = (k / job.frames) * 0.4;
-      if (k % 15 === 0) updateGenStatus();
-      return r.cancelled;
+    const { out, job } = await renderProject(state.project, {}, {
+      phase: (ph) => {
+        r.phase = ph;
+        updateGenStatus();
+      },
+      job: (j) => {
+        r.job = j;
+        log(`長さ ${fmtSec(j.total)}・${j.frames} フレーム`);
+      },
+      progress: (v, force) => {
+        r.progress = v;
+        if (force) updateGenStatus();
+      },
+      cancelled: () => r.cancelled,
     });
-    if (r.cancelled) throw new Error("中止しました");
-
-    r.phase = "3/3 動画を書き出し中";
-    updateGenStatus();
-    const out = await api.render.compose(job);
     r.progress = 1;
     log(`できました（${((performance.now() - t0) / 1000).toFixed(0)}秒）: ${out}`);
     state.project.lastOutput = out;
@@ -1117,6 +1134,222 @@ function viewReview() {
 // 閉じても入力が消えないように持っておく
 const autoDraft = { request: "", paths: [] };
 
+// ── まとめて作る（1〜100 本） ─────────────────────────────
+// 同じ素材から本数ぶんのパターンを AI に考えてもらい、順番に書き出す。中身（使う場所・並び・言葉・BGM）が同じにならないよう
+// main の batch.js が比べてずらす。書き出したあとはコマを比べて、見た目が似すぎている組を知らせる。止めても続きから再開できる。
+const batchDraft = { request: "", paths: [], count: 10 };
+
+async function openBatch() {
+  const modal = document.getElementById("modal");
+  let run = null; // { dir, state, cancelled }
+  const close = () => {
+    if (run && run.running) return toast("書き出し中です。止めるときは「止める」を押してください");
+    modal.classList.add("hidden");
+  };
+
+  const request = h("textarea", {
+    rows: 4,
+    id: "batch-request",
+    value: batchDraft.request,
+    placeholder: "例：新作の美容液の紹介。TikTok Shop 向けに 20〜30 秒。最後は「購入はこちら」で締める",
+    oninput: (e) => (batchDraft.request = e.target.value),
+  });
+  const files = h("div", { class: "muted small", style: { marginTop: "6px" } });
+  const renderFiles = () => files.replaceChildren(batchDraft.paths.length ? batchDraft.paths.map(basename).join("、") : "まだ選んでいません");
+  renderFiles();
+  const pick = h("button", { id: "btn-batch-pick" }, "素材を選ぶ…（ファイルかフォルダ）");
+  pick.addEventListener("click", async () => {
+    try {
+      const ps = await api.auto.pick();
+      if (ps.length) {
+        batchDraft.paths = ps;
+        renderFiles();
+      }
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  const count = h("input", { type: "number", id: "batch-count", min: 1, max: 100, value: batchDraft.count, oninput: (e) => (batchDraft.count = Number(e.target.value)) });
+  const cutSel = h(
+    "select",
+    { id: "batch-cuts" },
+    h("option", { value: "" }, "おまかせ（3〜10）"),
+    Array.from({ length: 10 }, (_, i) => h("option", { value: String(i + 1) }, `${i + 1} カット`)),
+  );
+  const log = h("div", { class: "log hidden", id: "batch-log" });
+  const list = h("div", { class: "batch-list", id: "batch-list" });
+  const status = h("div", { class: "muted", id: "batch-status" });
+  const startBtn = h("button", { class: "primary", id: "btn-batch-start" }, "作り始める");
+  const stopBtn = h("button", { id: "btn-batch-stop", class: "hidden" }, "止める");
+  const openBtn = h("button", { id: "btn-batch-open", class: "hidden" }, "フォルダを開く");
+  const closeBtn = h("button", { onclick: close }, "閉じる");
+  const resumeBox = h("div", { id: "batch-resume" });
+
+  const addLog = (m) => {
+    log.classList.remove("hidden");
+    log.textContent += m + "\n";
+    log.scrollTop = log.scrollHeight;
+  };
+  const drawList = () => {
+    if (!run) return;
+    const st = run.state;
+    const done = st.items.filter((it) => it.status === "完了").length;
+    status.textContent = `${done} / ${st.items.length} 本できました` + (run.current ? `（${run.current}）` : "");
+    list.replaceChildren(
+      ...st.items.map((it) => {
+        const sims = (st.similar || []).filter((x) => x.a === it.no || x.b === it.no);
+        return h(
+          "div",
+          { class: `batch-item ${it.status === "完了" ? "done" : it.status === "失敗" ? "ng" : ""}`, "data-no": it.no },
+          h("span", { class: "no" }, String(it.no).padStart(3, "0")),
+          h("span", { class: "title" }, it.title),
+          h("span", { class: "state" }, it.status),
+          sims.length ? h("span", { class: "warn" }, "似すぎ：" + sims.map((x) => (x.a === it.no ? x.b : x.a) + "（" + x.reason + "）").join("、")) : null,
+          it.status === "完了" ? h("button", { class: "ghost small", onclick: () => api.showItem(it.output) }, "表示") : null,
+        );
+      }),
+    );
+  };
+  const setRunning = (on) => {
+    run.running = on;
+    startBtn.classList.toggle("hidden", on);
+    stopBtn.classList.toggle("hidden", !on);
+    closeBtn.disabled = on;
+    request.disabled = pick.disabled = count.disabled = cutSel.disabled = on;
+  };
+
+  // 1 本ずつ書き出す（「完了」以外を順に）。止めたら、そこで終わる
+  const renderAll = async () => {
+    setRunning(true);
+    openBtn.classList.remove("hidden");
+    openBtn.onclick = () => api.showItem(run.dir + "/batch.json");
+    const st = run.state;
+    for (const it of st.items) {
+      if (run.cancelled) break;
+      if (it.status === "完了") continue;
+      it.status = "書き出し中";
+      run.current = `${it.no} 本目「${it.title}」`;
+      drawList();
+      try {
+        const { out } = await renderProject(normalizeProject(it.project), { outputDir: run.dir, outputName: basename(it.output) }, {
+          phase: (ph) => {
+            run.current = `${it.no} 本目「${it.title}」 ${ph}`;
+            drawList();
+          },
+          job: (j) => (run.jobId = j.id),
+          progress: () => {},
+          cancelled: () => run.cancelled,
+        });
+        it.status = "完了";
+        it.output = out;
+      } catch (e) {
+        it.status = run.cancelled ? "待ち" : "失敗";
+        if (!run.cancelled) addLog(`${it.no} 本目「${it.title}」に失敗しました: ${e.message}`);
+      }
+      await api.batch.save(run.dir, st);
+      drawList();
+    }
+    run.current = "";
+    if (!run.cancelled) {
+      run.current = "似すぎていないか確かめています";
+      drawList();
+      try {
+        st.similar = await api.batch.check(run.dir);
+        addLog(st.similar.length ? `見た目が似すぎている組が ${st.similar.length} 組あります（一覧の「似すぎ」）。片方は投稿しないか、作り直してください` : "似すぎている組はありませんでした");
+      } catch (e) {
+        addLog("似すぎの確認に失敗しました: " + e.message);
+      }
+      run.current = "";
+    }
+    setRunning(false);
+    drawList();
+    toast(run.cancelled ? "止めました。続きは「まとめて作る」からいつでも再開できます" : "まとめて作り終わりました");
+  };
+
+  startBtn.addEventListener("click", async () => {
+    const text = request.value.trim();
+    const n = Math.max(1, Math.min(100, Math.floor(Number(count.value) || 0)));
+    if (!text) return toast("作りたい動画を書いてください");
+    if (!batchDraft.paths.length) return toast("素材を選んでください");
+    if (!n) return toast("本数は 1〜100 で入れてください");
+    if (!aiReady()) return toast(`${aiName()} のキーを「設定」で入れてください`, true);
+    run = { running: true, cancelled: false };
+    setRunning(true);
+    resumeBox.replaceChildren();
+    log.textContent = "";
+    const off = api.batch.onLog(addLog);
+    try {
+      const k = Number(cutSel.value);
+      const req = k ? `${text}\n\n（カットは ${k} 個にする）` : text;
+      const r = await api.batch.plan({ request: req, paths: batchDraft.paths, customStyles: state.project.customStyles, count: n });
+      run.dir = r.dir;
+      run.state = r.state;
+      drawList();
+    } catch (e) {
+      off();
+      setRunning(false);
+      run = null;
+      return toast(e.message, true);
+    }
+    off();
+    await renderAll();
+  });
+  stopBtn.addEventListener("click", () => {
+    if (!run) return;
+    run.cancelled = true;
+    if (run.jobId) api.render.cancel(run.jobId);
+    stopBtn.disabled = true;
+    stopBtn.textContent = "止めています…";
+  });
+
+  // 前回止めたまとめて作るの続き
+  try {
+    const last = await api.batch.latest();
+    if (last) {
+      resumeBox.replaceChildren(
+        h(
+          "div",
+          { class: "box" },
+          h("div", {}, `前回のまとめて作るが ${last.total} 本中 ${last.left} 本残っています。`),
+          h("div", { class: "muted small" }, String(last.request || "").split("\n")[0]),
+          h(
+            "button",
+            {
+              id: "btn-batch-resume",
+              onclick: async () => {
+                run = { running: true, cancelled: false, dir: last.dir, state: await api.batch.load(last.dir) };
+                resumeBox.replaceChildren();
+                drawList();
+                await renderAll();
+              },
+            },
+            "続きから書き出す",
+          ),
+        ),
+      );
+    }
+  } catch {}
+
+  modal.replaceChildren(
+    h(
+      "div",
+      { class: "dialog wide" },
+      h("h2", {}, "まとめて作る（1〜100 本）"),
+      h("p", { class: "muted small" }, `同じ素材から、冒頭・並び・使う場所・通しタイトル・テロップ・BGM を変えたパターンを ${aiName()} に考えてもらい、順番に書き出します。中身が同じ・ほぼ同じになったものは自動でずらすか作り直し、書き出したあとは見た目が似すぎていないかも確かめます。`),
+      resumeBox,
+      h("div", { class: "field" }, h("label", { for: "batch-request" }, "作りたい動画"), request),
+      h("div", { class: "field" }, h("label", {}, "素材"), pick, files),
+      h("div", { class: "row" }, h("div", { class: "field" }, h("label", { for: "batch-count" }, "本数（1〜100）"), count), h("div", { class: "field" }, h("label", { for: "batch-cuts" }, "カット数"), cutSel)),
+      h("p", { class: "muted small" }, "目安：1 本 40 秒ほどで書き出すので、100 本で 1 時間強。AI へは 5 本ずつまとめて頼みます。できた動画は output の「まとめて_日時」フォルダに、番号付きで入ります（一覧.csv 付き）。"),
+      status,
+      list,
+      log,
+      h("div", { class: "row", style: { marginTop: "12px" } }, openBtn, h("div", { class: "spacer" }), stopBtn, closeBtn, startBtn),
+    ),
+  );
+  modal.classList.remove("hidden");
+}
+
 function openAuto() {
   const modal = document.getElementById("modal");
   let running = false;
@@ -1235,6 +1468,13 @@ function openAuto() {
 
 function aiShort() {
   return (state.settings && state.settings.ai && state.settings.ai.short) || "AI";
+}
+
+/** AI を使える状態か（キーがある・接続先の URL がある・Claude はキーなしでも ant auth login で使えることがある） */
+function aiReady() {
+  const s = state.settings || {};
+  const ai = s.ai || {};
+  return Boolean(ai.hasKey || (ai.needsBaseUrl && s.compatibleBaseUrl) || ai.keyOptional);
 }
 
 function aiName() {
@@ -1402,6 +1642,7 @@ async function init() {
   document.getElementById("btn-next").onclick = () => go(state.step + 1);
   document.getElementById("btn-settings").onclick = openSettings;
   document.getElementById("btn-auto").onclick = openAuto;
+  document.getElementById("btn-batch").onclick = openBatch;
   document.getElementById("btn-new").onclick = () => {
     if (!confirm("今の内容を消して、新しく作り始めますか？（保存していない内容は消えます）")) return;
     const voice = state.project.narration.voiceId;

@@ -148,3 +148,14 @@ h3 { font-size: 15px; margin: 22px 0 10px; }
 /* プレビューの下の「TikTok の範囲を表示」 */
 .stage-col { display: flex; flex-direction: column; gap: 6px; }
 .safe-toggle { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+
+/* まとめて作る */
+.modal .dialog.wide { width: 760px; }
+.batch-list { max-height: 260px; overflow: auto; display: grid; gap: 4px; margin: 8px 0; }
+.batch-item { display: flex; gap: 10px; align-items: center; padding: 4px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); font-size: 13px; }
+.batch-item .no { font-variant-numeric: tabular-nums; opacity: 0.6; }
+.batch-item .title { flex: 1; }
+.batch-item.done .state { color: var(--ok); }
+.batch-item.ng .state { color: var(--ng, #ff6b6b); }
+.batch-item .warn { color: #ffb020; font-size: 12px; }
+#batch-resume .box { margin-bottom: 10px; display: grid; gap: 6px; }

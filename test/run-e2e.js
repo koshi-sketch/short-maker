@@ -20,6 +20,21 @@ const SHOTS = path.join(OUT, "shots");
 function mockAI() {
   const requests = [];
   const reply = (userText) => {
+    // まとめて作る：頼まれた本数だけ。1 本目と 2 本目は同じ場所（0〜2 秒）を使うので、アプリがずらして別物にする
+    const mb = /ちょうど (\d+) 本/.exec(userText);
+    if (mb) {
+      const cutOf = (material, trimStart, telopText, effect = "none") => ({
+        material, trimStart, telopText, telopStyle: "fade", effect, narrationText: "", voiceId: null, se: null, seOffset: 0,
+        durationMode: "manual", duration: 1.5, keepAudio: false, audioVolume: 1,
+      });
+      return {
+        variants: Array.from({ length: Number(mb[1]) }, (_, i) => ({
+          title: `パターン${i + 1}`, summary: "・テスト", hookText: `見出し${i + 1}`, hookStyle: "hookBlack",
+          bgm: i % 2 ? "テスト曲" : null, bgmVolume: 0.2, voiceId: null, narrationSpeed: 1, seVolume: 0.8, newStyles: [],
+          cuts: [cutOf(0, i === 1 ? 0.5 : i * 1.5, `パターン${i + 1}`, i === 2 ? "ctaBuy" : "none"), cutOf(2, 0, "")],
+        })),
+      };
+    }
     // おまかせ：素材 0（横の動画）で始めて、素材 2（写真）で締める
     if (/## 作りたい動画/.test(userText)) {
       return {
@@ -304,6 +319,33 @@ async function saveSettings(page) {
     assert.match(p3.revisions[0].instruction, /カットは 2 個にする/, "カット数の指定を AI への依頼に入れる");
     await checkVideo(p3.lastOutput, "auto");
     assert.deepStrictEqual(cl.requests[2], { provider: "claude", model: "claude-opus-5-5", images: 8 }, "素材の静止画を付けて頼んでいる");
+
+    // まとめて作る：3 本。同じになりかけた 2 本目はずらし、順番に書き出して、似すぎていないか確かめる
+    await page.click("#btn-batch");
+    await page.fill("#batch-request", "まとめてのテスト");
+    await page.fill("#batch-count", "3");
+    await page.click("#btn-batch-pick");
+    await page.click("#btn-batch-start");
+    await page.waitForSelector("#batch-log:has-text('似すぎ')", { timeout: 300000 });
+    await page.waitForSelector("#batch-status:has-text('3 / 3 本できました')");
+    await page.waitForTimeout(500);
+    await shot("10-batch");
+    const outDir = path.join(f.library, "output");
+    const bdirs = fs.readdirSync(outDir).filter((n) => n.startsWith("まとめて_"));
+    assert.strictEqual(bdirs.length, 1, "まとめて_日時 フォルダができる");
+    const bdir = path.join(outDir, bdirs[0]);
+    const bst = JSON.parse(fs.readFileSync(path.join(bdir, "batch.json"), "utf8"));
+    assert.deepStrictEqual(bst.items.map((it) => [it.no, it.status, path.basename(it.output)]), [
+      [1, "完了", "001_パターン1.mp4"],
+      [2, "完了", "002_パターン2.mp4"],
+      [3, "完了", "003_パターン3.mp4"],
+    ]);
+    assert.ok(bst.items[1].changed.length, "1 本目と同じ場所を使った 2 本目はずらした: " + JSON.stringify(bst.items[1].changed));
+    assert.ok(Array.isArray(bst.similar), "似すぎの確認をした");
+    assert.ok(fs.readFileSync(path.join(bdir, "一覧.csv"), "utf8").includes("パターン3"));
+    for (const it of bst.items) await checkVideo(it.output, "batch " + it.no);
+    assert.strictEqual(await page.locator("#btn-batch-resume").count(), 0, "全部できたので「続きから」は出ない");
+    await page.click("#modal button:has-text('閉じる')");
 
     assert.deepStrictEqual(errors, [], "画面にエラーが出ていない");
     console.log("OK: e2e", p3.lastOutput);

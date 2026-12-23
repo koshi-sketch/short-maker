@@ -41,8 +41,16 @@ contextBridge.exposeInMainWorld("api", {
     export: (p) => call("project:export", p),
     import: () => call("project:import"),
   },
+  batch: {
+    plan: (args) => call("batch:plan", args),
+    save: (dir, state) => call("batch:save", dir, state),
+    load: (dir) => call("batch:load", dir),
+    latest: () => call("batch:latest"),
+    check: (dir) => call("batch:check", dir),
+    onLog: (fn) => on("batch:log", fn),
+  },
   render: {
-    plan: (project) => call("render:plan", project),
+    plan: (project, opts) => call("render:plan", project, opts),
     frame: (jobDir, index, data) => call("render:frame", jobDir, index, data),
     link: (jobDir, index, src) => call("render:link", jobDir, index, src),
     compose: (job) => call("render:compose", job),

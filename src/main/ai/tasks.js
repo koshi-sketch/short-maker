@@ -327,6 +327,13 @@ const MAX_CUTS = 10; // おまかせで作るカットの上限（手で作る�
  * 返り値: { summary, project }
  */
 async function autoPlan(cfg, { request, materials, catalog, customStyles = [] }, onModelPicked) {
+  const { system, user, images } = autoPrompt({ request, materials, catalog, customStyles });
+  const out = await ai.askJSON(cfg, { system, user, images, schema: AUTO_SCHEMA, schemaName: "auto_plan" }, onModelPicked);
+  return { summary: String(out.summary || ""), project: buildAutoProject(out, materials, catalog, customStyles) };
+}
+
+/** おまかせ・まとめて作る で共通の、指示・素材一覧・静止画 */
+function autoPrompt({ request, materials, catalog, customStyles = [] }) {
   if (!materials || !materials.length) throw new Error("素材がありません");
   const voices = catalog.voices || [];
   const styles = [
@@ -387,8 +394,65 @@ ${voices.map((v) => `- ${v.id}: ${v.name}`).join("\n") || "（なし。voiceId �
       base64: th.base64,
     })),
   );
-  const out = await ai.askJSON(cfg, { system, user, images, schema: AUTO_SCHEMA, schemaName: "auto_plan" }, onModelPicked);
-  return { summary: String(out.summary || ""), project: buildAutoProject(out, materials, catalog, customStyles) };
+  return { system, user, images };
+}
+
+// ── まとめて作る（1〜100 本） ──────────────────────────────
+
+const BATCH_SIZE = 5; // 1 回の問い合わせで考えてもらう本数
+const BATCH_SCHEMA = obj({
+  variants: { type: "array", items: obj({ title: STR, ...AUTO_SCHEMA.properties }) },
+});
+
+/**
+ * 同じ素材から count 本のパターンを考える。BATCH_SIZE 本ずつ頼み、作ったパターンの要約を渡して、かぶらないようにさせる。
+ * 返ってきたパターンも中身の指紋（batch.js）で比べ、同じ・同じに近ければ使う場所・並び・BGM をずらし、それでも同じなら捨てて頼み直す。
+ * onProgress(message)。返り値: [{ title, summary, project, changed }]（count 本。足りなければその数）
+ */
+async function batchPlan(cfg, { request, materials, catalog, customStyles = [], count }, onModelPicked, onProgress = () => {}) {
+  const batch = require("../batch.js");
+  const n = Math.max(1, Math.min(100, Math.floor(Number(count) || 1)));
+  const { system, user, images } = autoPrompt({ request, materials, catalog, customStyles });
+  const mats = materials.map((m) => ({ file: m.file, type: m.type, duration: m.duration }));
+  const out = [];
+  const sigs = [];
+  let tries = 0;
+  const maxTries = Math.ceil(n / BATCH_SIZE) * 2 + 2;
+  while (out.length < n && tries < maxTries) {
+    tries++;
+    const k = Math.min(BATCH_SIZE, n - out.length);
+    const recent = out.slice(-30);
+    const extra = `
+
+## まとめて作る
+- variants に、ちょうど ${k} 本のパターンを入れる。どれも上のルールどおりの 1 本の動画（cuts・hookText・bgm など）
+- 同じ素材から、見た人が「別の動画」と感じるくらい違うパターンにする。少なくとも次のうち 3 つ以上を毎回変える：
+  冒頭のカット（どの素材のどの場所から始めるか）・カットの並び・同じ素材でも使う場所（trimStart）・通しタイトルの言い回し・テロップとナレーションの文・切り口（悩みから入る／結論から入る／比較／ランキング など）・BGM・長さ
+- title は、そのパターンを見分けるための短い名前（全角 12 文字まで。例：「結論先出し」「悩みから入る」）
+${recent.length ? `\n## すでに作ったパターン（これらと同じ・ほぼ同じにしない）\n${recent.map((it, i) => `- ${out.length - recent.length + i + 1}. ${it.title}：${batch.describeForPrompt(it.project, mats)}`).join("\n")}` : ""}`;
+    onProgress(`パターンを考えています（${out.length + 1}〜${out.length + k} 本目 / ${n} 本）…`);
+    const res = await ai.askJSON(cfg, { system, user: user + extra, images, schema: BATCH_SCHEMA, schemaName: "batch_plan" }, onModelPicked);
+    for (const v of (res && res.variants) || []) {
+      if (out.length >= n) break;
+      let project;
+      try {
+        project = buildAutoProject(v, materials, catalog, customStyles);
+      } catch {
+        continue; // カットを作れなかったパターンは捨てる
+      }
+      const d = batch.makeDistinct(project, sigs, { materials: mats, bgmList: catalog.bgm || [] });
+      if (!d.ok) {
+        onProgress(`「${v.title || "パターン"}」は前に作ったものと同じになるので、作り直します`);
+        continue;
+      }
+      if (d.changed.length) onProgress(`「${v.title || "パターン"}」が前のパターンに近いので、${d.changed.join("・")} に変えました`);
+      out.push({ title: String(v.title || `パターン${out.length + 1}`).slice(0, 24), summary: String(v.summary || ""), project: d.project, changed: d.changed });
+      sigs.push(batch.signature(d.project));
+    }
+  }
+  if (!out.length) throw new Error("パターンを作れませんでした。作りたい動画を具体的に書いて、もう一度試してください");
+  if (out.length < n) onProgress(`素材から別物のパターンを ${out.length} 本までしか作れませんでした（${n} 本の予定）`);
+  return out;
 }
 
 /** AI の返答から新しいプロジェクトを組み立てる。カットの中身は修正指示と同じ applyRevision で、値を確かめながら当てる */
@@ -444,4 +508,4 @@ function buildAutoProject(out, materials, catalog, customStyles) {
   return p;
 }
 
-module.exports = { makeTelopStyle, revise, applyRevision, autoPlan, buildAutoProject, SPEC_SCHEMA, REVISION_SCHEMA, AUTO_SCHEMA };
+module.exports = { makeTelopStyle, revise, applyRevision, autoPlan, buildAutoProject, batchPlan, SPEC_SCHEMA, REVISION_SCHEMA, AUTO_SCHEMA, BATCH_SCHEMA };

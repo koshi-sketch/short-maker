@@ -9,6 +9,7 @@ const ai = require("./ai/index.js");
 const tasks = require("./ai/tasks.js");
 const render = require("./render.js");
 const auto = require("./auto.js");
+const batch = require("./batch.js");
 
 app.setName("ShortMaker");
 // テストでは別の保存先を使う（本番の設定やプロジェクトを汚さない）
@@ -206,6 +207,55 @@ handle("ai:auto", async ({ request, paths, customStyles }) => {
   return tasks.autoPlan(cfg, { request, materials, catalog: { bgm: lib.bgm, se: lib.se, voices }, customStyles }, rememberModel(cfg.provider));
 });
 
+// ── まとめて作る（1〜100 本） ──────────────────────────
+// 1) batch:plan … 素材を調べ、AI にパターンを考えてもらい、output/まとめて_日時/ に batch.json を作る
+// 2) 画面側が 1 本ずつ書き出し、batch:save で状態を残す（止めても batch:latest から続きを再開できる）
+// 3) batch:check … 書き出した動画のコマを比べて、見た目が似すぎている組を探す
+handle("batch:plan", async ({ request, paths, customStyles, count }) => {
+  const log = (m) => send("batch:log", m);
+  if (!String(request || "").trim()) throw new Error("作りたい動画を書いてください");
+  const files = auto.collect(paths);
+  if (!files.length) throw new Error("選んだ中に動画・写真が見つかりませんでした");
+  const materials = await auto.describe(files, settings(), log);
+  const lib = library.list(config.getPublic().libraryDir);
+  let voices = [];
+  try {
+    voices = (await voicevox.listVoices(config.getPublic().voicevoxUrl)).map((v) => ({ id: v.id, name: v.name }));
+  } catch {
+    log("VOICEVOX につながらないので、ナレーションなしで作ります");
+  }
+  const cfg = config.getAiConfig();
+  log(`${ai.provider(cfg.provider).short} にパターンを考えてもらいます（素材 ${materials.length} 個・${count} 本）`);
+  const plans = await tasks.batchPlan(cfg, { request, materials, catalog: { bgm: lib.bgm, se: lib.se, voices }, customStyles, count }, rememberModel(cfg.provider), log);
+  const dir = path.join(settings().outputDir, "まとめて_" + batch.stamp());
+  const state = {
+    request,
+    count: plans.length,
+    createdAt: new Date().toISOString(),
+    items: plans.map((pl, i) => ({ no: i + 1, ...pl, status: "待ち", output: path.join(dir, batch.outputName(i + 1, pl.title)) })),
+    similar: [],
+  };
+  batch.save(dir, state);
+  log(`${plans.length} 本の構成ができました。順番に書き出します（${dir}）`);
+  return { dir, state };
+});
+handle("batch:save", (dir, state) => batch.save(dir, state));
+handle("batch:load", (dir) => batch.load(dir));
+handle("batch:latest", () => batch.latestUnfinished(settings().outputDir));
+handle("batch:check", async (dir) => {
+  const state = batch.load(dir);
+  const { ffprobe, ffmpeg } = render.tools(settings());
+  const items = [];
+  for (const it of state.items) {
+    if (it.status !== "完了" || !fs.existsSync(it.output)) continue;
+    const info = await render.probe(ffprobe, it.output);
+    items.push({ no: it.no, hashes: await batch.frameHashes(ffmpeg, it.output, info.duration) });
+  }
+  state.similar = batch.similarPairs(items);
+  batch.save(dir, state);
+  return state.similar;
+});
+
 // 設定画面の「一覧を取得」。保存前に入力したキーや URL でも試せるようにする
 handle("ai:models", ({ provider, apiKey, baseUrl } = {}) => {
   const cfg = config.getAiConfig(provider);
@@ -252,7 +302,7 @@ handle("project:import", async () => {
 
 // ── 書き出し ───────────────────────────────────────────
 
-handle("render:plan", (project) => render.plan(project, settings(), (m) => send("render:log", m)));
+handle("render:plan", (project, opts) => render.plan(project, settings(), (m) => send("render:log", m), opts || {}));
 handle("render:frame", (jobDir, index, data) => render.writeFrame(jobDir, index, data));
 handle("render:link", (jobDir, index, src) => render.linkFrame(jobDir, index, src));
 handle("render:compose", (job) => render.compose(job, settings(), (p) => send("render:progress", p)));
