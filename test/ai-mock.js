@@ -70,6 +70,10 @@ function startMock() {
 
       // ── Anthropic ──
       if (u.pathname === "/v1/messages") {
+        // 本物と同じく、大きなスキーマ（修正指示・おまかせ）は構造化出力で断る。断られたら、スキーマを指示に書いて形の指定なしで頼み直す
+        if (body.output_config && body.output_config.format && JSON.stringify(body.output_config.format.schema).length > 3900) {
+          return json(400, { type: "error", error: { type: "invalid_request_error", message: "The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas or reduce the number of strict tools." } });
+        }
         return json(200, {
           id: "msg_test", type: "message", role: "assistant", model: body.model,
           content: [{ type: "text", text: JSON.stringify(replyFor(raw)) }],
@@ -363,6 +367,12 @@ async function rejects(promise, re, who) {
 
       let reqs = since();
       checkAuto(await tasks.autoPlan({ provider: "claude", apiKey: "sk-test", model: "claude-opus-5-5" }, args), "おまかせ Claude");
+      // スキーマが大きすぎると断られたら、スキーマを指示に書いて、形の指定なしで頼み直す（画像はそのまま）
+      const [rejected, retried] = reqs();
+      assert.strictEqual(rejected.body.output_config.format.type, "json_schema");
+      assert.strictEqual(retried.body.output_config.format, undefined, "頼み直しは形の指定なし");
+      assert.match(retried.body.system, /返答は次の JSON スキーマに合う JSON だけ/);
+      assert.deepStrictEqual(retried.body.messages, rejected.body.messages);
       const cc = reqs()[0].body.messages[0].content;
       assert.strictEqual(cc.filter((b) => b.type === "image").length, 8);
       assert.match(cc[0].text, /^素材 0（0\.\d秒あたり）$/);

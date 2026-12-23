@@ -55,6 +55,8 @@
   - `index.js` の `askJSON(cfg, {system, user, schema, schemaName})` だけを `tasks.js`（出方づくり・修正指示）が使う
   - `claude.js`（@anthropic-ai/sdk、`claude-opus-5-5`）、`openai.js`（Responses API / 互換は Chat Completions）、`gemini.js`（generateContent）
   - どれも JSON スキーマで形を指定し、受け付けられなければ JSON モード → 文章での指示に切り替える。モデル名が空なら一覧から自動で選んで保存
+  - Claude は構造化出力（`output_config.format`）が「The compiled grammar is too large」などで断られたら、スキーマを system に書いて形の指定なしで頼み直す
+    （`isSchemaRejected`）。テロップや演出を足してスキーマが大きくなり、本物の Claude で修正指示・おまかせが 400 になった（2026-12-23）
   - `askJSON` の `images: [{label, mime, base64}]` で画像も渡せる（4 種類とも。ラベルの文と画像を交互に並べ、最後に本文）
   - `tasks.js` の `autoPlan` がおまかせ。返答の cuts は `material`（素材の番号）付きで、`buildAutoProject` が素材を当ててから `applyRevision` で中身を当てる。
     そのあと開始位置を素材の長さに収める・ナレーションの無いカットは秒数指定にする・VOICEVOX が無ければナレーションを消す

@@ -2,6 +2,7 @@
 // API キーを保存していなければ、SDK が ANTHROPIC_API_KEY や `ant auth login` の資格情報を探す。
 const Anthropic = require("@anthropic-ai/sdk");
 const { AiError } = require("./errors.js");
+const { extractJSON } = require("./openai.js");
 
 const AnthropicClient = Anthropic.default || Anthropic;
 const DEFAULT_MODEL = "claude-opus-5-5";
@@ -22,24 +23,50 @@ function userContent(user, images) {
   ];
 }
 
+/**
+ * まず構造化出力（JSON スキーマで形を決める）で頼む。スキーマが大きすぎる・受け付けられないと断られたら
+ * （「The compiled grammar is too large」など）、スキーマを指示の文に書いて、形の指定なしでもう一度頼む
+ */
 async function askJSON(cfg, { system, user, schema, images }) {
+  const base = {
+    model: cfg.model || DEFAULT_MODEL,
+    max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    messages: [{ role: "user", content: userContent(user, images) }],
+  };
   let res;
+  let structured = true;
   try {
     res = await client(cfg.apiKey).beta.messages.create({
-      model: cfg.model || DEFAULT_MODEL,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...base,
       output_config: { effort: "medium", format: { type: "json_schema", schema } },
       system,
-      messages: [{ role: "user", content: userContent(user, images) }],
     });
   } catch (e) {
-    throw new AiError(explain(e));
+    if (!isSchemaRejected(e)) throw new AiError(explain(e));
+    structured = false;
+    try {
+      res = await client(cfg.apiKey).beta.messages.create({
+        ...base,
+        output_config: { effort: "medium" },
+        system: `${system}\n\n返答は次の JSON スキーマに合う JSON だけにしてください（説明文やコードブロックは付けない）:\n${JSON.stringify(schema)}`,
+      });
+    } catch (e2) {
+      throw new AiError(explain(e2));
+    }
   }
   if (res.stop_reason === "refusal") throw new AiError("Claude がこの指示には応じられないと判断しました。言い方を変えて試してください");
   if (res.stop_reason === "max_tokens") throw new AiError("Claude の返答が途中で切れました。もう一度試してください");
-  return res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  return structured ? text : extractJSON(text);
+}
+
+/** 構造化出力のスキーマが断られた 400 か（ほかの 400 は、言い直しても通らないのでそのまま伝える） */
+function isSchemaRejected(e) {
+  const A = AnthropicClient;
+  if (!(e instanceof A.BadRequestError)) return false;
+  return /grammar|schema|output_config|format|strict/i.test(String(e.message || ""));
 }
 
 function explain(e) {
