@@ -124,4 +124,8 @@ VOICEVOX と AI はテストでは偽のサーバーを使う。結果の画像�
   ワードポップ・カラオケ字幕（VOICEVOX に同期）・通しタイトル・キーワード色・控えめ字幕・CTA 3 種（保存してね・続きはプロフで、
   ユーザー指定の「購入はこちらから↙︎ + センターにチェックしてみてね♡」）・TikTok の UI の目安線を足した。
   偽の VOICEVOX も audio_query にモーラを返すようにした。本物の VOICEVOX での同期のずれ・Mac（Chromium の Intl.Segmenter）での区切りはまだ確かめていない
+- MacBook への引越し用データを作った（2026-12-23、mini・main = `5b12e57`）：`~/Desktop/ShortMaker引越し/ShortMaker引越し.zip`（約 316MB、展開すると約 500MB）。
+  中身は新しい ShortMaker.app・BGM 47 曲・効果音 320 個・はじめに.txt・空の 素材 と output（元の素材と書き出した動画は入れていない）。
+  mini で test:render が通り、zip を別の場所に展開して、曲と効果音が元と同じ・署名の確認が通る・起動して展開先のフォルダを使うことを確かめた。
+  MacBook での起動はまだ
 - Mac でまだ確かめていないこと：本物の ChatGPT・Claude の API
